@@ -166,7 +166,7 @@ const INCOME_STREAMS = [
     icon: Layers,
     title: 'Comisiones por nivel',
     short: '14 niveles de profundidad',
-    detail: 'Cobras un porcentaje sobre los puntos generados por cada pedido en tu organización, hasta 14 niveles hacia abajo. El nivel 2 es el más rentable con 20%.',
+    detail: 'Cobras un porcentaje sobre los puntos generados por las recompras y compras adicionales de tu organización (después de la inscripción inicial, que paga el bono directo del 40%), hasta 14 niveles hacia abajo. El nivel 2 es el más rentable con 20%.',
     metric: '14',
     metricLabel: 'niveles',
     color: '#A855F7',
@@ -1052,7 +1052,8 @@ function LevelCommissions() {
             Comisiones por nivel
           </h2>
           <p className="text-[#6B7280] text-base max-w-2xl mx-auto">
-            Cobras un porcentaje sobre los puntos generados por cada pedido en tu organización.
+            Cobras un porcentaje sobre los puntos generados por las recompras y compras adicionales en tu organización
+            (la compra inicial de inscripción genera únicamente el bono de afiliación).
             El <strong className="text-[#1A4E26]">nivel 2 es el más rentable</strong> con 20%.
           </p>
         </motion.div>

@@ -308,7 +308,7 @@ export const botWebProfile: ChatbotProfileConfig = {
           { label: 'Nivel 4 · 5 · 6 · 7', value: '4% · 3% · 2% · 1%' },
           { label: 'Niveles 8 al 14', value: '0.5% cada nivel' },
         ],
-        tip: 'Cada $1.00 invertido como distribuidor en compras equivale a 1 punto de volumen.',
+        tip: 'Cada $1.00 invertido como distribuidor en recompras o compras adicionales equivale a 1 punto de volumen. La compra inicial de inscripción genera únicamente el bono de afiliación (40%), no bono por nivel.',
         actions: [
           { label: 'Simular ingresos en Plan Multinivel', to: '/plan-multinivel', variant: 'primary' },
         ],

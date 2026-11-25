@@ -200,7 +200,7 @@ export const botPlatformProfile: ChatbotProfileConfig = {
         })).concat([
           { label: 'Niveles 8 al 14', value: '0.5% en cada nivel', highlight: false },
         ]),
-        tip: 'Cuando Administración u Operaciones marca tu comisión como "Pagada", adjunta el comprobante/voucher bancario para que lo descargues en "Comisiones".',
+        tip: 'La compra inicial de inscripción genera únicamente el bono directo de afiliación (40%); las comisiones por nivel aplican a partir de las recompras y compras posteriores. Cuando Administración u Operaciones marca tu comisión como "Pagada", adjunta el comprobante/voucher bancario para que lo descargues en "Comisiones".',
         actions: [
           { label: 'Ver Mis Comisiones', to: '/dashboard/comisiones', variant: 'primary' },
           { label: 'Ver Bono Afiliación', to: '/dashboard/bono-afiliacion', variant: 'secondary' },
@@ -226,6 +226,7 @@ export const botPlatformProfile: ChatbotProfileConfig = {
           { label: 'Por Pack Emprendedor ($225)', value: '$90.00 de bono directo', highlight: true },
           { label: 'Por Pack Líder ($525)', value: '$210.00 de bono directo', highlight: true },
         ],
+        tip: 'En el registro inicial solo se genera este bono de afiliación (40%) para quien afilia; las comisiones por nivel se generan en las recompras y compras adicionales posteriores.',
         actions: [
           { label: 'Ir a Bono de Afiliación', to: '/dashboard/bono-afiliacion', variant: 'primary' },
         ],
