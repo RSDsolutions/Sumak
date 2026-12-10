@@ -1,31 +1,42 @@
 import { useEffect, useState, useMemo } from 'react';
-import { motion } from 'motion/react';
 import {
-  DollarSign, X, Eye, ArrowDown, ArrowUp, Calendar, Hash,
-  Layers, Sparkles, CheckCircle2, Clock, AlertCircle, Search,
-  Users, Network, TrendingUp, Filter, Upload, Lock,
+  DollarSign, X, Eye, Layers, CheckCircle2, Clock, AlertCircle, Search,
+  Users, TrendingUp, Upload, Lock, Download, ShieldAlert, RotateCcw,
+  RefreshCw, Receipt, SlidersHorizontal,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../lib/auth';
 import { levelCommissions } from '../../data';
 import { logger } from '../../lib/logger';
+import { useToast } from '../../lib/toast';
 import Modal from '../../components/Modal';
-import type { Comision, Profile, TipoComision, EstadoComision } from '../../lib/types';
+import ComisionDetalleModal from '../../components/ComisionDetalleModal';
+import PeriodFilterBar, {
+  createDefaultPeriodFilter,
+  matchesPeriodFilter,
+  getPeriodLabel,
+  type PeriodFilterValue,
+} from '../../components/PeriodFilterBar';
+import type { Comision, TipoComision, EstadoComision } from '../../lib/types';
+import {
+  comisionBadgeClass,
+  comisionLabel,
+  tipoComisionBadgeClass,
+  tipoComisionLabel,
+} from '../../lib/badges';
+import {
+  extractAvailableEcMonths,
+  formatEcDateTime,
+  isCurrentEcMonth,
+  isPastEcMonth,
+} from '../../lib/ecuadorTime';
 
-// ── Tabs by estado ──
 const ESTADO_TABS: { key: EstadoComision | 'todas'; label: string }[] = [
   { key: 'pendiente', label: 'Pendientes' },
   { key: 'retenida', label: 'Retenidas' },
   { key: 'pagado', label: 'Pagadas' },
   { key: 'cancelado', label: 'Canceladas' },
   { key: 'todas', label: 'Todas' },
-];
-
-// ── Filter pills by tipo ──
-const TIPO_PILLS: { key: TipoComision | 'todos'; label: string; icon: React.ReactNode; color: string }[] = [
-  { key: 'todos', label: 'Todos los tipos', icon: <Filter size={13} />, color: 'text-[#6B7280]' },
-  { key: 'afiliacion', label: 'Referidos directos', icon: <Users size={13} />, color: 'text-blue-600' },
-  { key: 'nivel', label: 'Por nivel', icon: <Layers size={13} />, color: 'text-[#D4AF37]' },
-  { key: 'binaria', label: 'Binaria', icon: <Network size={13} />, color: 'text-purple-600' },
 ];
 
 type SortKey = 'fecha-desc' | 'fecha-asc' | 'monto-desc' | 'monto-asc';
@@ -36,44 +47,27 @@ const SORT_OPTIONS: { key: SortKey; label: string }[] = [
   { key: 'monto-asc', label: 'Monto menor a mayor' },
 ];
 
+type RetenidaSubFilter = 'todas' | 'mes-actual' | 'mes-cerrado';
+
 interface ComisionRow extends Comision {
   beneficiario_nombre?: string;
   beneficiario_codigo?: string;
   origen_nombre?: string;
   origen_codigo?: string;
+  pedido_numero?: number | null;
+  pedido_total?: number | null;
 }
 
-function estadoBadge(estado: string) {
-  const map: Record<string, string> = {
-    pendiente: 'bg-amber-50 text-amber-600 border border-amber-200',
-    pagado: 'bg-[#EBF4ED] text-[#1A4E26] border border-[#1A4E26]/30',
-    cancelado: 'bg-red-50 text-red-600 border border-red-200',
-    retenida: 'bg-slate-100 text-slate-600 border border-slate-300',
-  };
-  return map[estado] ?? '';
+function getAllowedComisionTargets(current: EstadoComision, isAdmin: boolean): EstadoComision[] {
+  if (isAdmin) {
+    return ['pendiente', 'retenida', 'pagado', 'cancelado'];
+  }
+  // Operaciones:
+  if (current === 'pendiente') return ['pendiente', 'pagado'];
+  if (current === 'retenida') return ['retenida', 'pendiente']; // liberar si activo en el mes
+  if (current === 'pagado') return ['pagado'];
+  return [current];
 }
-
-function tipoBadge(tipo: string) {
-  const map: Record<string, string> = {
-    afiliacion: 'bg-blue-50 text-blue-600',
-    binaria: 'bg-purple-50 text-purple-600',
-    nivel: 'bg-[#D4AF37]/10 text-[#D4AF37]',
-  };
-  return map[tipo] ?? 'bg-[#F4F7F5] text-[#6B7280]';
-}
-
-const TIPO_LABEL: Record<string, string> = {
-  afiliacion: 'Referido directo',
-  nivel: 'Por nivel',
-  binaria: 'Binaria',
-};
-
-const ESTADO_LABEL: Record<string, string> = {
-  pendiente: 'Pendiente',
-  pagado: 'Pagado',
-  cancelado: 'Cancelado',
-  retenida: 'Retenida',
-};
 
 function Spinner() {
   return (
@@ -83,225 +77,62 @@ function Spinner() {
   );
 }
 
-// ── DETAIL MODAL ──────────────────────────────────────────
-function DetalleModal({ comision, onClose }: { comision: ComisionRow; onClose: () => void }) {
-  const [origen, setOrigen] = useState<Profile | null>(null);
-  const [beneficiario, setBeneficiario] = useState<Profile | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    async function load() {
-      const ids = [comision.beneficiario_id, comision.origen_id].filter(Boolean) as string[];
-      if (ids.length === 0) { setLoading(false); return; }
-      const { data } = await supabase.from('profiles').select('*').in('id', ids);
-      for (const p of (data ?? []) as Profile[]) {
-        if (p.id === comision.beneficiario_id) setBeneficiario(p);
-        if (p.id === comision.origen_id) setOrigen(p);
-      }
-      setLoading(false);
-    }
-    load();
-  }, [comision.id, comision.beneficiario_id, comision.origen_id]);
-
-  const porcentaje =
-    comision.tipo === 'afiliacion' ? 40 :
-    comision.tipo === 'nivel' && comision.nivel_red !== null
-      ? (levelCommissions.find((l) => l.nivel === comision.nivel_red)?.porcentaje ?? null)
-      : comision.tipo === 'binaria' ? 50 : null;
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center px-4 bg-black/50 backdrop-blur-sm overflow-y-auto py-8" onClick={onClose}>
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 10 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ duration: 0.25 }}
-        onClick={(e) => e.stopPropagation()}
-        className="bg-white border border-[#C8D8CB] rounded-3xl w-full max-w-2xl shadow-2xl my-auto"
-      >
-        <div className="relative px-6 py-5 border-b border-[#C8D8CB] sticky top-0 bg-white rounded-t-3xl">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="text-[10px] uppercase tracking-widest text-[#1A4E26] font-bold mb-1 flex items-center gap-1.5">
-                <Sparkles size={11} /> Detalle de comisión
-              </p>
-              <h3 className="font-heading font-bold text-2xl text-[#111111]">
-                ${Number(comision.monto).toFixed(2)}
-              </h3>
-              <div className="flex items-center gap-2 mt-2 flex-wrap">
-                <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold ${tipoBadge(comision.tipo)}`}>
-                  {TIPO_LABEL[comision.tipo] ?? comision.tipo}
-                </span>
-                <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${estadoBadge(comision.estado)}`}>
-                  {comision.estado === 'pagado' && <CheckCircle2 size={10} />}
-                  {comision.estado === 'pendiente' && <Clock size={10} />}
-                  {comision.estado === 'cancelado' && <AlertCircle size={10} />}
-                  {comision.estado === 'retenida' && <Lock size={10} />}
-                  {ESTADO_LABEL[comision.estado] ?? comision.estado}
-                </span>
-                {porcentaje !== null && (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#D4AF37]/10 text-[#D4AF37] border border-[#D4AF37]/30">
-                    <Layers size={10} /> {porcentaje}%
-                    {comision.tipo === 'nivel' && comision.nivel_red !== null && ` · Nivel ${comision.nivel_red}`}
-                  </span>
-                )}
-              </div>
-            </div>
-            <button onClick={onClose} className="text-[#9CA3AF] hover:text-[#111111] transition-colors p-1">
-              <X size={20} />
-            </button>
-          </div>
-        </div>
-
-        <div className="p-6">
-          {loading ? (
-            <div className="flex justify-center py-8">
-              <div className="w-6 h-6 border-2 border-[#1A4E26] border-t-transparent rounded-full animate-spin" />
-            </div>
-          ) : (
-            <>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-5">
-                {origen && (
-                  <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4">
-                    <p className="text-[10px] uppercase tracking-widest text-blue-700 font-bold mb-2 flex items-center gap-1.5">
-                      <ArrowUp size={11} /> Origen (de donde viene)
-                    </p>
-                    <p className="text-[#111111] text-sm font-bold leading-tight">{origen.nombre_completo}</p>
-                    <p className="text-blue-700 text-xs font-mono mt-1">{origen.codigo_distribuidor ?? '—'}</p>
-                    {origen.email && <p className="text-[#6B7280] text-xs mt-1 truncate">{origen.email}</p>}
-                  </div>
-                )}
-
-                <div className={`bg-[#EBF4ED] border border-[#1A4E26]/20 rounded-2xl p-4 ${!origen ? 'sm:col-span-2' : ''}`}>
-                  <p className="text-[10px] uppercase tracking-widest text-[#1A4E26] font-bold mb-2 flex items-center gap-1.5">
-                    <ArrowDown size={11} /> Beneficiario (quien cobra)
-                  </p>
-                  <p className="text-[#111111] text-sm font-bold leading-tight">
-                    {beneficiario?.nombre_completo ?? comision.beneficiario_nombre ?? '—'}
-                  </p>
-                  <p className="text-[#1A4E26] text-xs font-mono mt-1">
-                    {beneficiario?.codigo_distribuidor ?? comision.beneficiario_codigo ?? '—'}
-                  </p>
-                  {beneficiario?.email && <p className="text-[#6B7280] text-xs mt-1 truncate">{beneficiario.email}</p>}
-                </div>
-              </div>
-
-              {comision.descripcion && (
-                <div className="bg-[#F4F7F5] rounded-2xl p-4 mb-5">
-                  <p className="text-[10px] uppercase tracking-widest text-[#6B7280] font-bold mb-2">Descripción</p>
-                  <p className="text-[#111111] text-sm leading-relaxed">{comision.descripcion}</p>
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-3 mb-5">
-                <div className="bg-white border border-[#C8D8CB] rounded-xl p-3">
-                  <p className="text-[10px] uppercase tracking-widest text-[#9CA3AF] font-bold mb-1 flex items-center gap-1">
-                    <Calendar size={10} /> Generada
-                  </p>
-                  <p className="text-[#111111] text-xs font-bold">
-                    {new Date(comision.created_at).toLocaleDateString('es-EC', { day: '2-digit', month: 'short', year: 'numeric' })}
-                  </p>
-                  <p className="text-[#6B7280] text-[11px]">
-                    {new Date(comision.created_at).toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                  </p>
-                </div>
-                <div className="bg-white border border-[#C8D8CB] rounded-xl p-3">
-                  <p className="text-[10px] uppercase tracking-widest text-[#9CA3AF] font-bold mb-1 flex items-center gap-1">
-                    <CheckCircle2 size={10} /> Pagada
-                  </p>
-                  {comision.pagado_at ? (
-                    <>
-                      <p className="text-[#111111] text-xs font-bold">
-                        {new Date(comision.pagado_at).toLocaleDateString('es-EC', { day: '2-digit', month: 'short', year: 'numeric' })}
-                      </p>
-                      <p className="text-[#6B7280] text-[11px]">
-                        {new Date(comision.pagado_at).toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit' })}
-                      </p>
-                    </>
-                  ) : (
-                    <p className="text-[#9CA3AF] text-xs italic">Aún no pagada</p>
-                  )}
-                </div>
-              </div>
-
-              <div className="bg-[#FAFBFA] border border-[#C8D8CB] rounded-xl p-3">
-                <p className="text-[10px] uppercase tracking-widest text-[#9CA3AF] font-bold mb-2 flex items-center gap-1.5">
-                  <Hash size={10} /> Identificadores
-                </p>
-                <p className="text-[#6B7280] text-[10px] font-mono break-all">ID comisión: {comision.id}</p>
-                {comision.origen_id && <p className="text-[#6B7280] text-[10px] font-mono break-all mt-0.5">Origen ID: {comision.origen_id}</p>}
-              </div>
-            </>
-          )}
-        </div>
-
-        <div className="flex justify-between items-center px-6 py-4 bg-gradient-to-r from-[#0F2E18] to-[#1A4E26] rounded-b-3xl">
-          <div>
-            <p className="text-[#D4AF37] text-[9px] uppercase tracking-widest font-bold">Monto de la comisión</p>
-            {porcentaje !== null && (
-              <p className="text-white/65 text-[10px]">
-                {comision.tipo === 'afiliacion' ? '40% del paquete del referido' :
-                 comision.tipo === 'nivel' ? `${porcentaje}% sobre puntos del pedido (nivel ${comision.nivel_red})` :
-                 '50% del volumen pareado'}
-              </p>
-            )}
-          </div>
-          <span className="font-heading font-bold text-2xl text-[#D4AF37]">${Number(comision.monto).toFixed(2)}</span>
-        </div>
-      </motion.div>
-    </div>
-  );
-}
-
-// ── PAGE ──────────────────────────────────────────────────
-/**
- * Scope:
- * - 'no-afiliacion' (default): todas las comisiones EXCEPTO el bono por
- *   afiliacion (40% al patrocinador directo). Es lo que ve /admin/comisiones.
- * - 'afiliacion': SOLO el bono por afiliacion. Es la pagina dedicada
- *   /admin/bono-afiliacion.
- */
 export interface AdminComisionesProps {
   scope?: 'no-afiliacion' | 'afiliacion';
 }
 
 export default function AdminComisiones({ scope = 'no-afiliacion' }: AdminComisionesProps) {
   const isAfiliacionScope = scope === 'afiliacion';
+  const { isAdmin } = useAuth();
+  const toast = useToast();
 
   const [comisiones, setComisiones] = useState<ComisionRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [syncingRetenidas, setSyncingRetenidas] = useState(false);
 
-  // Filtros
+  // Filtros (Mes actual Ecuador por defecto)
+  const [period, setPeriod] = useState<PeriodFilterValue>(() => createDefaultPeriodFilter('current'));
   const [estadoTab, setEstadoTab] = useState<EstadoComision | 'todas'>('pendiente');
-  // En scope='afiliacion' el filtro de tipo no aplica (todo es afiliacion).
+  const [retenidaSub, setRetenidaSub] = useState<RetenidaSubFilter>('todas');
   const [tipoFilter, setTipoFilter] = useState<TipoComision | 'todos'>('todos');
   const [nivelFilter, setNivelFilter] = useState<number | 'todos'>('todos');
   const [search, setSearch] = useState('');
+  const [minMonto, setMinMonto] = useState('');
+  const [maxMonto, setMaxMonto] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('fecha-desc');
+  const [showAdvanced, setShowAdvanced] = useState(false);
 
-  // Pago uno-a-uno (no mas batch).
-  const [payingId, setPayingId] = useState<string | null>(null);
-  const [marking, setMarking] = useState(false);
-  const [payModalOpen, setPayModalOpen] = useState(false);
+  // Modal de detalle con procedencia y fórmula
+  const [detalleId, setDetalleId] = useState<string | null>(null);
+
+  // Modal de pago / edición de voucher
+  const [payTarget, setPayTarget] = useState<ComisionRow | null>(null);
+  const [payEditMode, setPayEditMode] = useState(false);
   const [voucherFile, setVoucherFile] = useState<File | null>(null);
   const [voucherPreview, setVoucherPreview] = useState<string | null>(null);
   const [voucherNumero, setVoucherNumero] = useState('');
+  const [payMotivo, setPayMotivo] = useState('');
+  const [payForceRelease, setPayForceRelease] = useState(false);
   const [payError, setPayError] = useState('');
-  // useAuth no es necesario aqui: la RPC mark_comision_pagada toma
-  // pagado_por de auth.uid() server-side (mig 021).
+  const [saving, setSaving] = useState(false);
 
-  // Modal de detalle
-  const [detalle, setDetalle] = useState<ComisionRow | null>(null);
+  // Modal de cambio de estado (cancelar, retener, liberar, restaurar, revertir pagado)
+  const [stateModal, setStateModal] = useState<{
+    comision: ComisionRow;
+    targetEstado: EstadoComision;
+    requireMotivo: boolean;
+    allowForceRelease?: boolean;
+    title: string;
+    warning: string;
+    tone: 'danger' | 'warn' | 'primary';
+  } | null>(null);
+  const [stateMotivo, setStateMotivo] = useState('');
+  const [stateForceRelease, setStateForceRelease] = useState(false);
+  const [stateError, setStateError] = useState('');
 
   async function load() {
     setLoading(true);
     try {
-      // En scope='no-afiliacion' excluimos a los admins como beneficiarios
-      // (sus comisiones por nivel/binaria viven en /admin/mis-comisiones).
-      //
-      // En scope='afiliacion' SI incluimos a los admins: cuando el admin
-      // refiere a alguien directamente tambien gana el bono del 40% y
-      // necesita aparecer en esta pagina para que se le pueda registrar
-      // el pago con voucher, igual que cualquier otro patrocinador.
       let adminIds: string[] = [];
       if (!isAfiliacionScope) {
         const { data: admins } = await supabase
@@ -315,68 +146,107 @@ export default function AdminComisiones({ scope = 'no-afiliacion' }: AdminComisi
         .from('comisiones')
         .select(`*,
           beneficiario:profiles!beneficiario_id(nombre_completo, codigo_distribuidor),
-          origen:profiles!origen_id(nombre_completo, codigo_distribuidor)
+          origen:profiles!origen_id(nombre_completo, codigo_distribuidor),
+          pedido:pedidos!pedido_id(numero_pedido, total)
         `)
         .order('created_at', { ascending: false });
+
       if (adminIds.length > 0) {
         query = query.not('beneficiario_id', 'in', `(${adminIds.join(',')})`);
       }
-      // Separacion de scope: la pagina de Bono Afiliacion solo muestra
-      // el tipo 'afiliacion' y la pagina principal de Comisiones excluye
-      // ese tipo (queda en su propia seccion).
       if (isAfiliacionScope) {
         query = query.eq('tipo', 'afiliacion');
       } else {
         query = query.neq('tipo', 'afiliacion');
       }
+
       const { data } = await query;
 
       const rows: ComisionRow[] = (data ?? []).map((r: Record<string, unknown>) => {
         const ben = r.beneficiario as { nombre_completo?: string; codigo_distribuidor?: string } | null;
         const ori = r.origen as { nombre_completo?: string; codigo_distribuidor?: string } | null;
+        const ped = r.pedido as { numero_pedido?: number | null; total?: number | null } | null;
         return {
           ...(r as unknown as Comision),
           beneficiario_nombre: ben?.nombre_completo ?? '',
           beneficiario_codigo: ben?.codigo_distribuidor ?? '',
           origen_nombre: ori?.nombre_completo ?? '',
           origen_codigo: ori?.codigo_distribuidor ?? '',
+          pedido_numero: ped?.numero_pedido ?? null,
+          pedido_total: ped?.total ?? null,
         };
       });
       setComisiones(rows);
-      setPayingId(null);
     } finally {
       setLoading(false);
     }
   }
 
-  // IMPORTANTE: incluir isAfiliacionScope en las deps. AdminComisiones se
-  // renderiza desde DOS rutas (/admin/comisiones y /admin/bono-afiliacion).
-  // React Router NO desmonta el componente al navegar entre ellas porque
-  // el element es el mismo — solo cambia el prop `scope`. Sin esta dep el
-  // useEffect inicial corria una sola vez y nunca refrescaba al cambiar
-  // de pestana, obligando al usuario a F5.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
-    // Reseteamos filtros visuales al cambiar de scope para evitar mezcla.
+    setPeriod(createDefaultPeriodFilter('current'));
     setEstadoTab('pendiente');
+    setRetenidaSub('todas');
     setTipoFilter('todos');
     setNivelFilter('todos');
     setSearch('');
+    setMinMonto('');
+    setMaxMonto('');
     setSortBy('fecha-desc');
-    setDetalle(null);
-    setPayModalOpen(false);
-    setPayingId(null);
-    load();
+    setDetalleId(null);
+    setPayTarget(null);
+    setStateModal(null);
+    void load();
   }, [isAfiliacionScope]);
 
-  // ── Filtros aplicados ──
-  const filtered = useMemo(() => {
-    let list = comisiones;
-    if (estadoTab !== 'todas') list = list.filter((c) => c.estado === estadoTab);
+  const availableMonths = useMemo(
+    () => extractAvailableEcMonths(comisiones.map((c) => c.created_at)),
+    [comisiones],
+  );
+
+  const hasBinaria = useMemo(() => comisiones.some((c) => c.tipo === 'binaria'), [comisiones]);
+
+  // 1) Base del período seleccionado
+  const inPeriod = useMemo(
+    () => comisiones.filter((c) => matchesPeriodFilter(c.created_at, period)),
+    [comisiones, period],
+  );
+
+  // 2) KPIs sobre el período (excluyendo canceladas del neto)
+  const kpis = useMemo(() => {
+    const sum = (list: ComisionRow[]) => list.reduce((s, c) => s + Number(c.monto), 0);
+    const pend = inPeriod.filter((c) => c.estado === 'pendiente');
+    const ret = inPeriod.filter((c) => c.estado === 'retenida');
+    const retActivables = ret.filter((c) => isCurrentEcMonth(c.created_at));
+    const retCerradas = ret.filter((c) => isPastEcMonth(c.created_at));
+    const pag = inPeriod.filter((c) => c.estado === 'pagado');
+    const canc = inPeriod.filter((c) => c.estado === 'cancelado');
+
+    return {
+      pendiente: { monto: sum(pend), count: pend.length },
+      retenida: {
+        monto: sum(ret),
+        count: ret.length,
+        activablesCount: retActivables.length,
+        activablesMonto: sum(retActivables),
+        cerradasCount: retCerradas.length,
+        cerradasMonto: sum(retCerradas),
+      },
+      pagado: { monto: sum(pag), count: pag.length },
+      cancelado: { monto: sum(canc), count: canc.length },
+      totalPeriodo: inPeriod.length,
+    };
+  }, [inPeriod]);
+
+  // 3) Filtros laterales (sin estadoTab, para conteos precisos de pestañas)
+  const sideFiltered = useMemo(() => {
+    let list = inPeriod;
     if (tipoFilter !== 'todos') list = list.filter((c) => c.tipo === tipoFilter);
-    if (tipoFilter === 'nivel' && nivelFilter !== 'todos') {
+    if (!isAfiliacionScope && nivelFilter !== 'todos') {
       list = list.filter((c) => c.nivel_red === nivelFilter);
     }
+    if (minMonto && !isNaN(Number(minMonto))) list = list.filter((c) => Number(c.monto) >= Number(minMonto));
+    if (maxMonto && !isNaN(Number(maxMonto))) list = list.filter((c) => Number(c.monto) <= Number(maxMonto));
     if (search.trim()) {
       const q = search.toLowerCase().trim();
       list = list.filter((c) =>
@@ -384,8 +254,28 @@ export default function AdminComisiones({ scope = 'no-afiliacion' }: AdminComisi
         (c.beneficiario_codigo ?? '').toLowerCase().includes(q) ||
         (c.origen_nombre ?? '').toLowerCase().includes(q) ||
         (c.origen_codigo ?? '').toLowerCase().includes(q) ||
-        (c.descripcion ?? '').toLowerCase().includes(q)
+        (c.descripcion ?? '').toLowerCase().includes(q) ||
+        (c.voucher_numero ?? '').toLowerCase().includes(q) ||
+        (c.pedido_numero ? `nv-${String(c.pedido_numero).padStart(6, '0')}`.includes(q) : false),
       );
+    }
+    return list;
+  }, [inPeriod, tipoFilter, isAfiliacionScope, nivelFilter, minMonto, maxMonto, search]);
+
+  const estadoCounts = useMemo(() => ({
+    pendiente: sideFiltered.filter((c) => c.estado === 'pendiente').length,
+    retenida: sideFiltered.filter((c) => c.estado === 'retenida').length,
+    pagado: sideFiltered.filter((c) => c.estado === 'pagado').length,
+    cancelado: sideFiltered.filter((c) => c.estado === 'cancelado').length,
+    todas: sideFiltered.length,
+  }), [sideFiltered]);
+
+  const filtered = useMemo(() => {
+    let list = estadoTab === 'todas' ? sideFiltered : sideFiltered.filter((c) => c.estado === estadoTab);
+    if (estadoTab === 'retenida' && retenidaSub === 'mes-actual') {
+      list = list.filter((c) => isCurrentEcMonth(c.created_at));
+    } else if (estadoTab === 'retenida' && retenidaSub === 'mes-cerrado') {
+      list = list.filter((c) => isPastEcMonth(c.created_at));
     }
 
     const sorted = [...list];
@@ -396,80 +286,91 @@ export default function AdminComisiones({ scope = 'no-afiliacion' }: AdminComisi
       default: sorted.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
     }
     return sorted;
-  }, [comisiones, estadoTab, tipoFilter, nivelFilter, search, sortBy]);
+  }, [sideFiltered, estadoTab, retenidaSub, sortBy]);
 
-  // ── Resumen por tipo (sobre TODAS, sin filtros) ──
-  const resumenPorTipo = useMemo(() => {
-    const sumByTipo = (tipo: TipoComision, estado?: EstadoComision) =>
-      comisiones
-        .filter((c) => c.tipo === tipo && (estado ? c.estado === estado : true))
-        .reduce((s, c) => s + Number(c.monto), 0);
-    const countByTipo = (tipo: TipoComision, estado?: EstadoComision) =>
-      comisiones.filter((c) => c.tipo === tipo && (estado ? c.estado === estado : true)).length;
-
-    return {
-      afiliacion: {
-        total: sumByTipo('afiliacion'),
-        pendiente: sumByTipo('afiliacion', 'pendiente'),
-        pagado: sumByTipo('afiliacion', 'pagado'),
-        count: countByTipo('afiliacion'),
-      },
-      nivel: {
-        total: sumByTipo('nivel'),
-        pendiente: sumByTipo('nivel', 'pendiente'),
-        pagado: sumByTipo('nivel', 'pagado'),
-        count: countByTipo('nivel'),
-      },
-      binaria: {
-        total: sumByTipo('binaria'),
-        pendiente: sumByTipo('binaria', 'pendiente'),
-        pagado: sumByTipo('binaria', 'pagado'),
-        count: countByTipo('binaria'),
-      },
-    };
-  }, [comisiones]);
-
-  // ── Conteo por tab para mostrar badges ──
-  const estadoCounts = useMemo(() => {
-    const filterByTipo = (list: ComisionRow[]) => {
-      if (tipoFilter === 'todos') return list;
-      const byTipo = list.filter((c) => c.tipo === tipoFilter);
-      if (tipoFilter === 'nivel' && nivelFilter !== 'todos') return byTipo.filter((c) => c.nivel_red === nivelFilter);
-      return byTipo;
-    };
-    return {
-      pendiente: filterByTipo(comisiones.filter((c) => c.estado === 'pendiente')).length,
-      retenida: filterByTipo(comisiones.filter((c) => c.estado === 'retenida')).length,
-      pagado: filterByTipo(comisiones.filter((c) => c.estado === 'pagado')).length,
-      cancelado: filterByTipo(comisiones.filter((c) => c.estado === 'cancelado')).length,
-      todas: filterByTipo(comisiones).length,
-    };
-  }, [comisiones, tipoFilter, nivelFilter]);
-
-  const totalPendienteFiltrado = filtered
-    .filter((c) => c.estado === 'pendiente')
+  const montoVistaActual = filtered
+    .filter((c) => c.estado !== 'cancelado')
     .reduce((s, c) => s + Number(c.monto), 0);
-  const pendientesEnVista = filtered.filter((c) => c.estado === 'pendiente');
-  const comisionEnPago = payingId ? comisiones.find((c) => c.id === payingId) : null;
 
-  function openPayModal(id: string) {
-    setPayingId(id);
-    setPayError('');
-    setVoucherFile(null);
-    setVoucherPreview(null);
-    setVoucherNumero('');
-    setPayModalOpen(true);
+  const hasFilters =
+    period.mode !== 'current' || estadoTab !== 'pendiente' || tipoFilter !== 'todos' ||
+    nivelFilter !== 'todos' || search !== '' || minMonto !== '' || maxMonto !== '' || retenidaSub !== 'todas';
+
+  function resetFilters() {
+    setPeriod(createDefaultPeriodFilter('current'));
+    setEstadoTab('pendiente');
+    setRetenidaSub('todas');
+    setTipoFilter('todos');
+    setNivelFilter('todos');
+    setSearch('');
+    setMinMonto('');
+    setMaxMonto('');
+    setSortBy('fecha-desc');
   }
 
-  function closePayModal() {
-    if (marking) return;
-    setPayModalOpen(false);
-    setPayingId(null);
+  async function handleSyncRetenidas() {
+    setSyncingRetenidas(true);
+    try {
+      const { data, error } = await supabase.rpc('liberar_comisiones_retenidas');
+      if (error) throw error;
+      const liberadas = Number(data ?? 0);
+      if (liberadas > 0) {
+        toast.success(`Se liberaron ${liberadas} comisión${liberadas !== 1 ? 'es' : ''} de distribuidores activos.`);
+        await load();
+      } else {
+        toast.info('Todas las comisiones de distribuidores activos ya están al día.');
+      }
+    } catch (err) {
+      logger.error('liberar_comisiones_retenidas error', err);
+      toast.error('No se pudo sincronizar las comisiones retenidas.');
+    } finally {
+      setSyncingRetenidas(false);
+    }
+  }
+
+  function exportCsv() {
+    const headers = ['Fecha_EC', 'Beneficiario', 'Cod_Beneficiario', 'Origen', 'Cod_Origen', 'Tipo', 'Nivel', 'Pedido', 'Compra_USD', 'Comision_USD', 'Estado', 'Ref_Pago'];
+    const lines = [headers.join(',')];
+    for (const c of filtered) {
+      lines.push([
+        `"${formatEcDateTime(c.created_at)}"`,
+        `"${(c.beneficiario_nombre ?? '').replace(/"/g, '""')}"`,
+        c.beneficiario_codigo ?? '',
+        `"${(c.origen_nombre ?? '').replace(/"/g, '""')}"`,
+        c.origen_codigo ?? '',
+        tipoComisionLabel(c.tipo),
+        c.nivel_red ? `N${c.nivel_red}` : '',
+        c.pedido_numero ? `NV-${String(c.pedido_numero).padStart(6, '0')}` : '',
+        c.pedido_total != null ? Number(c.pedido_total).toFixed(2) : '',
+        Number(c.monto).toFixed(2),
+        comisionLabel(c.estado),
+        `"${(c.voucher_numero ?? '').replace(/"/g, '""')}"`,
+      ].join(','));
+    }
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${isAfiliacionScope ? 'bonos-afiliacion' : 'comisiones'}-sumak-${period.mode === 'all' ? 'todos' : period.month}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  // ── MODALES Y CAMBIO DE ESTADO (admin_change_comision_estado) ──
+  function openPayModal(c: ComisionRow, editVoucher = false) {
+    setPayTarget(c);
+    setPayEditMode(editVoucher);
+    setVoucherFile(null);
+    setVoucherPreview(null);
+    setVoucherNumero(c.voucher_numero ?? '');
+    setPayMotivo('');
+    setPayForceRelease(c.estado === 'retenida');
+    setPayError('');
   }
 
   function onVoucherFile(file: File) {
     if (file.size > 5 * 1024 * 1024) {
-      setPayError('La imagen no debe superar los 5 MB.');
+      setPayError('El archivo no debe superar los 5 MB.');
       return;
     }
     setPayError('');
@@ -479,19 +380,20 @@ export default function AdminComisiones({ scope = 'no-afiliacion' }: AdminComisi
     reader.readAsDataURL(file);
   }
 
-  // Marca UNA SOLA comision como pagada. Antes esto era batch, ahora se
-  // procesa de a una para evitar errores de pagar en bloque.
-  async function markAsPaid() {
-    if (!payingId) return;
-    setMarking(true);
+  async function submitPayOrVoucher() {
+    if (!payTarget) return;
     setPayError('');
-    try {
-      const id = payingId;
-      let voucherUrl: string | null = null;
+    if (payTarget.estado === 'retenida' && payForceRelease && payMotivo.trim().length < 4) {
+      setPayError('Ingresa el motivo (mínimo 4 caracteres) para pagar directamente una comisión retenida.');
+      return;
+    }
 
+    setSaving(true);
+    try {
+      let voucherUrl: string | null = payTarget.voucher_url ?? null;
       if (voucherFile) {
         const ext = voucherFile.name.split('.').pop()?.toLowerCase() ?? 'jpg';
-        const path = `${id}/voucher-${Date.now()}.${ext}`;
+        const path = `${payTarget.id}/voucher-${Date.now()}.${ext}`;
         const { error: upErr } = await supabase.storage
           .from('comisiones-vouchers')
           .upload(path, voucherFile, { upsert: true });
@@ -499,288 +401,508 @@ export default function AdminComisiones({ scope = 'no-afiliacion' }: AdminComisi
         voucherUrl = path;
       }
 
-      // RPC mark_comision_pagada valida internamente que el caller sea
-      // admin u operaciones (mig 021). Devuelve already_paid=true si la
-      // comision ya estaba pagada (idempotente).
-      const numero = voucherNumero.trim() || null;
-      const { error: updErr } = await supabase.rpc('mark_comision_pagada', {
-        p_id: id,
+      const { error } = await supabase.rpc('admin_change_comision_estado', {
+        p_comision_id: payTarget.id,
+        p_nuevo_estado: 'pagado',
+        p_motivo: payMotivo.trim() || (payEditMode ? 'Actualización de comprobante de pago' : null),
         p_voucher_url: voucherUrl,
-        p_voucher_numero: numero,
+        p_voucher_numero: voucherNumero.trim() || null,
+        p_forzar_liberacion: payTarget.estado === 'retenida' ? payForceRelease : false,
       });
-      if (updErr) throw new Error(updErr.message);
+      if (error) throw new Error(error.message);
 
-      setPayModalOpen(false);
-      setPayingId(null);
+      toast.success(payEditMode ? 'Comprobante de pago actualizado.' : 'Pago de comisión registrado correctamente.');
+      setPayTarget(null);
       await load();
     } catch (err) {
-      logger.error('markAsPaid error', err);
-      setPayError(err instanceof Error ? err.message : 'Error al registrar el pago.');
+      logger.error('submitPayOrVoucher error', err);
+      setPayError(err instanceof Error ? err.message : 'No pudimos guardar el pago.');
     } finally {
-      setMarking(false);
+      setSaving(false);
     }
   }
 
-  function resetFilters() {
-    setEstadoTab('pendiente');
-    setTipoFilter('todos');
-    setNivelFilter('todos');
-    setSearch('');
-    setSortBy('fecha-desc');
+  function handleEstadoSelect(c: ComisionRow, targetEstado: EstadoComision) {
+    if (targetEstado === c.estado) return;
+
+    if (targetEstado === 'pagado') {
+      openPayModal(c, false);
+      return;
+    }
+
+    setStateMotivo('');
+    setStateForceRelease(false);
+    setStateError('');
+
+    if (targetEstado === 'cancelado') {
+      setStateModal({
+        comision: c,
+        targetEstado: 'cancelado',
+        requireMotivo: true,
+        title: `Cancelar ${isAfiliacionScope ? 'bono' : 'comisión'} ($${Number(c.monto).toFixed(2)})`,
+        warning:
+          c.estado === 'pagado'
+            ? 'Esta comisión ya figura como PAGADA. Al cancelarla quedará anulada en reportes y el cambio se auditará.'
+            : 'La comisión pasará a estado Cancelado y dejará de sumar en montos por pagar.',
+        tone: 'danger',
+      });
+      return;
+    }
+
+    if (c.estado === 'retenida' && targetEstado === 'pendiente') {
+      setStateModal({
+        comision: c,
+        targetEstado: 'pendiente',
+        requireMotivo: false,
+        allowForceRelease: isAdmin,
+        title: `Liberar comisión retenida ($${Number(c.monto).toFixed(2)})`,
+        warning:
+          'El sistema verificará si el beneficiario cumplió con una compra de $100+ en el mes calendario Ecuador correspondiente. Si es administrador, puedes forzar la liberación manual indicando el motivo.',
+        tone: 'primary',
+      });
+      return;
+    }
+
+    if (c.estado === 'pagado') {
+      setStateModal({
+        comision: c,
+        targetEstado,
+        requireMotivo: true,
+        title: `Revertir comisión pagada → ${comisionLabel(targetEstado)}`,
+        warning:
+          'Esta acción revierte una comisión que ya estaba marcada como pagada. Se limpiará la fecha de pago y quedará registrada en auditoría.',
+        tone: 'warn',
+      });
+      return;
+    }
+
+    if (c.estado === 'cancelado') {
+      setStateModal({
+        comision: c,
+        targetEstado,
+        requireMotivo: true,
+        title: `Restaurar comisión cancelada → ${comisionLabel(targetEstado)}`,
+        warning:
+          'Solo se puede restaurar si el pedido origen NO está cancelado. El cambio quedará auditado.',
+        tone: 'warn',
+      });
+      return;
+    }
+
+    // pendiente -> retenida (admin)
+    setStateModal({
+      comision: c,
+      targetEstado,
+      requireMotivo: true,
+      title: `Cambiar estado → ${comisionLabel(targetEstado)}`,
+      warning: 'La comisión quedará retenida hasta que el beneficiario se active o un administrador la libere.',
+      tone: 'warn',
+    });
+  }
+
+  async function submitStateModal() {
+    if (!stateModal) return;
+    setStateError('');
+    const needMotivo = stateModal.requireMotivo || stateForceRelease;
+    if (needMotivo && stateMotivo.trim().length < 4) {
+      setStateError('Ingresa un motivo de al menos 4 caracteres.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const { error } = await supabase.rpc('admin_change_comision_estado', {
+        p_comision_id: stateModal.comision.id,
+        p_nuevo_estado: stateModal.targetEstado,
+        p_motivo: stateMotivo.trim() || null,
+        p_forzar_liberacion: stateForceRelease,
+      });
+      if (error) throw new Error(error.message);
+
+      toast.success(`Estado actualizado a "${comisionLabel(stateModal.targetEstado)}".`);
+      setStateModal(null);
+      await load();
+    } catch (err) {
+      logger.error('admin_change_comision_estado error', err);
+      setStateError(err instanceof Error ? err.message : 'No se pudo cambiar el estado.');
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
-    <div>
-      <div className="mb-6">
-        <h1 className="font-heading font-bold text-2xl sm:text-3xl text-[#111111]">
-          {isAfiliacionScope ? 'Bono por Afiliación (Referidos)' : 'Comisiones de Distribuidores'}
-        </h1>
-        <p className="text-[#6B7280] text-sm mt-1">
-          {isAfiliacionScope ? (
-            <>{comisiones.length} bono{comisiones.length !== 1 ? 's' : ''} · 40% del paquete del referido. Incluye al admin cuando refiere directamente. Las comisiones por nivel y binaria se gestionan en <span className="text-[#D4AF37] font-semibold">Comisiones</span>.</>
-          ) : (
-            <>{comisiones.length} comisiones · sin afiliación (ver <span className="text-[#D4AF37] font-semibold">Bono Afiliación</span>) ni admin (ver <span className="text-[#D4AF37] font-semibold">Mis Comisiones</span>)</>
-          )}
-        </p>
-      </div>
-
-      {/* ── Stat cards por tipo: solo en scope 'no-afiliacion' (en afiliacion no hay tipos) ── */}
-      {!isAfiliacionScope && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
-          {/* Por nivel */}
-          <button
-            onClick={() => setTipoFilter('nivel')}
-            className={`text-left bg-white border-2 rounded-2xl p-5 transition-all ${
-              tipoFilter === 'nivel'
-                ? 'border-[#D4AF37] shadow-[0_8px_24px_rgba(212,175,55,0.18)]'
-                : 'border-[#C8D8CB] hover:border-[#D4AF37]/40'
-            }`}
-          >
-            <div className="flex items-start justify-between mb-3">
-              <div className="w-10 h-10 bg-[#D4AF37]/10 rounded-xl flex items-center justify-center">
-                <Layers size={20} className="text-[#D4AF37]" />
-              </div>
-              <span className="text-[10px] font-bold uppercase tracking-widest text-[#D4AF37] bg-[#D4AF37]/10 px-2 py-0.5 rounded">
-                14 niveles
-              </span>
-            </div>
-            <p className="text-[#6B7280] text-xs mb-1">Por nivel (escalera)</p>
-            <p className="font-heading font-bold text-2xl text-[#111111]">${resumenPorTipo.nivel.total.toFixed(2)}</p>
-            <div className="mt-3 flex items-center justify-between text-[10px]">
-              <span className="text-amber-600">
-                <strong>${resumenPorTipo.nivel.pendiente.toFixed(2)}</strong> pendientes
-              </span>
-              <span className="text-[#1A4E26]">
-                <strong>${resumenPorTipo.nivel.pagado.toFixed(2)}</strong> pagadas
-              </span>
-            </div>
-            <p className="text-[9px] text-[#9CA3AF] mt-1.5">{resumenPorTipo.nivel.count} comisión{resumenPorTipo.nivel.count !== 1 ? 'es' : ''}</p>
-          </button>
-
-          {/* Binaria */}
-          <button
-            onClick={() => setTipoFilter('binaria')}
-            className={`text-left bg-white border-2 rounded-2xl p-5 transition-all ${
-              tipoFilter === 'binaria'
-                ? 'border-purple-400 shadow-[0_8px_24px_rgba(168,85,247,0.15)]'
-                : 'border-[#C8D8CB] hover:border-purple-200'
-            }`}
-          >
-            <div className="flex items-start justify-between mb-3">
-              <div className="w-10 h-10 bg-purple-50 rounded-xl flex items-center justify-center">
-                <Network size={20} className="text-purple-600" />
-              </div>
-              <span className="text-[10px] font-bold uppercase tracking-widest text-purple-600 bg-purple-50 px-2 py-0.5 rounded">
-                50%
-              </span>
-            </div>
-            <p className="text-[#6B7280] text-xs mb-1">Binaria pareada</p>
-            <p className="font-heading font-bold text-2xl text-[#111111]">${resumenPorTipo.binaria.total.toFixed(2)}</p>
-            <div className="mt-3 flex items-center justify-between text-[10px]">
-              <span className="text-amber-600">
-                <strong>${resumenPorTipo.binaria.pendiente.toFixed(2)}</strong> pendientes
-              </span>
-              <span className="text-[#1A4E26]">
-                <strong>${resumenPorTipo.binaria.pagado.toFixed(2)}</strong> pagadas
-              </span>
-            </div>
-            <p className="text-[9px] text-[#9CA3AF] mt-1.5">{resumenPorTipo.binaria.count} comisión{resumenPorTipo.binaria.count !== 1 ? 'es' : ''}</p>
-          </button>
-        </div>
-      )}
-
-      {/* ── Card resumen en scope 'afiliacion' (un solo tipo, sin pills) ── */}
-      {isAfiliacionScope && (
-        <div className="bg-white border-2 border-blue-200 rounded-2xl p-5 mb-6">
-          <div className="flex items-start justify-between mb-3">
-            <div className="w-10 h-10 bg-blue-50 rounded-xl flex items-center justify-center">
-              <Users size={20} className="text-blue-600" />
-            </div>
-            <span className="text-[10px] font-bold uppercase tracking-widest text-blue-600 bg-blue-50 px-2 py-0.5 rounded">
-              40% del paquete
-            </span>
-          </div>
-          <p className="text-[#6B7280] text-xs mb-1">Total bonos por referido directo</p>
-          <p className="font-heading font-bold text-2xl text-[#111111]">${resumenPorTipo.afiliacion.total.toFixed(2)}</p>
-          <div className="mt-3 flex items-center justify-between text-[10px]">
-            <span className="text-amber-600">
-              <strong>${resumenPorTipo.afiliacion.pendiente.toFixed(2)}</strong> pendientes
-            </span>
-            <span className="text-[#1A4E26]">
-              <strong>${resumenPorTipo.afiliacion.pagado.toFixed(2)}</strong> pagadas
-            </span>
-          </div>
-          <p className="text-[9px] text-[#9CA3AF] mt-1.5">{resumenPorTipo.afiliacion.count} bono{resumenPorTipo.afiliacion.count !== 1 ? 's' : ''} total</p>
-        </div>
-      )}
-
-      {/* ── Total pendiente filtrado (solo info, ya no batch) ─────────────────── */}
-      <div className="bg-gradient-to-r from-[#FFFDF5] to-[#FFFEF7] border border-[#D4AF37]/30 rounded-2xl p-5 mb-6 flex items-center gap-4 flex-wrap">
-        <div className="w-12 h-12 bg-[#D4AF37]/10 rounded-xl flex items-center justify-center shrink-0">
-          <DollarSign size={24} className="text-[#D4AF37]" />
-        </div>
-        <div className="flex-1 min-w-[200px]">
-          <p className="text-[#6B7280] text-xs">Total pendiente en la vista actual</p>
-          <p className="font-heading font-bold text-2xl text-[#D4AF37]">${totalPendienteFiltrado.toFixed(2)}</p>
-          <p className="text-[#9CA3AF] text-[10px] mt-0.5">
-            {pendientesEnVista.length} comisión{pendientesEnVista.length !== 1 ? 'es' : ''} pendiente{pendientesEnVista.length !== 1 ? 's' : ''} · pagá una a una desde la tabla
+    <div className="space-y-5">
+      {/* ── Header ── */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="font-heading font-extrabold text-2xl sm:text-3xl text-[#111111]">
+            {isAfiliacionScope ? 'Bonos por Afiliación (Referidos Directos)' : 'Comisiones de Red'}
+          </h1>
+          <p className="text-[#6B7280] text-sm mt-1">
+            Mostrando <strong className="text-[#111111]">{getPeriodLabel(period)}</strong> ·{' '}
+            {kpis.totalPeriodo} registro{kpis.totalPeriodo !== 1 ? 's' : ''} en el período ({comisiones.length} total histórico)
+            {isAfiliacionScope
+              ? ' · 40% del paquete inicial del referido'
+              : ' · Comisiones por compras de red (Niveles 1–14)'}
           </p>
         </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => void handleSyncRetenidas()}
+            disabled={syncingRetenidas}
+            title="Verifica si distribuidores con comisiones retenidas ya cumplieron $100 en su mes (hora Ecuador)"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#EBF4ED] border border-[#1A4E26]/30 text-[#1A4E26] text-xs font-bold hover:bg-[#D9ECD9] transition-all disabled:opacity-60"
+          >
+            <RefreshCw size={13} className={syncingRetenidas ? 'animate-spin' : ''} />
+            Re-evaluar retenidas
+          </button>
+          <button
+            type="button"
+            onClick={exportCsv}
+            disabled={filtered.length === 0}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white border border-[#C8D8CB] text-[#1A4E26] text-xs font-bold hover:border-[#1A4E26] transition-all disabled:opacity-40"
+          >
+            <Download size={13} /> CSV ({filtered.length})
+          </button>
+        </div>
       </div>
 
-      {/* ── Filtros ─────────────────── */}
-      <div className="bg-white border border-[#C8D8CB] rounded-2xl p-4 mb-4">
-        {/* Tipo pills — solo en scope 'no-afiliacion' (filtra entre nivel/binaria) */}
-        {!isAfiliacionScope && (
-          <div className="flex flex-wrap items-center gap-2 mb-3">
-            {TIPO_PILLS.filter((p) => p.key !== 'afiliacion').map((pill) => {
-              const isActive = tipoFilter === pill.key;
-              return (
-                <button
-                  key={pill.key}
-                  onClick={() => { setTipoFilter(pill.key); if (pill.key !== 'nivel') setNivelFilter('todos'); }}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all border ${
-                    isActive
-                      ? 'bg-[#1A4E26] text-white border-[#1A4E26] shadow-[0_4px_10px_rgba(26,78,38,0.25)]'
-                      : `bg-white ${pill.color} border-[#C8D8CB] hover:border-[#A8C2AD]`
-                  }`}
-                >
-                  <span className={isActive ? 'text-white' : pill.color}>{pill.icon}</span>
-                  {pill.label}
-                </button>
-              );
-            })}
-          </div>
-        )}
+      {/* ── Barra de Período (Mes actual EC por defecto) ── */}
+      <div className="bg-white border border-[#C8D8CB] rounded-2xl p-3.5 sm:p-4">
+        <PeriodFilterBar
+          value={period}
+          onChange={setPeriod}
+          availableMonths={availableMonths}
+          allowCustomRange
+        />
+      </div>
 
-        {/* Nivel sub-filter cuando tipo = nivel */}
-        {tipoFilter === 'nivel' && (
-          <div className="flex flex-wrap items-center gap-1.5 mb-3 pt-3 border-t border-[#C8D8CB]/60">
-            <span className="text-[10px] uppercase tracking-widest text-[#6B7280] font-bold mr-2">Nivel:</span>
-            <button
-              onClick={() => setNivelFilter('todos')}
-              className={`px-2.5 py-1 rounded-full text-[10px] font-bold transition-all ${
-                nivelFilter === 'todos'
-                  ? 'bg-[#D4AF37] text-[#0B2913]'
-                  : 'bg-[#F4F7F5] border border-[#C8D8CB] text-[#6B7280] hover:text-[#111111]'
-              }`}
-            >
-              Todos
-            </button>
-            {levelCommissions.map((lc) => (
+      {/* ── 4 KPI Cards alineadas al período ── */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <button
+          type="button"
+          onClick={() => setEstadoTab('pendiente')}
+          className={`text-left bg-white border-2 rounded-2xl p-4 transition-all ${
+            estadoTab === 'pendiente' ? 'border-amber-400 shadow-sm' : 'border-[#DCE7DF] hover:border-amber-300'
+          }`}
+        >
+          <div className="flex items-center justify-between mb-2">
+            <div className="w-9 h-9 bg-amber-50 text-amber-600 rounded-xl flex items-center justify-center">
+              <Clock size={18} />
+            </div>
+            <span className="text-[11px] font-extrabold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full">
+              {kpis.pendiente.count}
+            </span>
+          </div>
+          <p className="text-xs text-[#6B7280] font-medium">Pendientes por pagar</p>
+          <p className="font-heading font-extrabold text-2xl text-amber-600 mt-0.5">
+            ${kpis.pendiente.monto.toFixed(2)}
+          </p>
+          <p className="text-[10px] text-[#9CA3AF] mt-1">Listas para liquidar</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => { setEstadoTab('retenida'); setRetenidaSub('todas'); }}
+          className={`text-left bg-white border-2 rounded-2xl p-4 transition-all ${
+            estadoTab === 'retenida' ? 'border-slate-500 shadow-sm' : 'border-[#DCE7DF] hover:border-slate-400'
+          }`}
+        >
+          <div className="flex items-center justify-between mb-2">
+            <div className="w-9 h-9 bg-slate-100 text-slate-600 rounded-xl flex items-center justify-center">
+              <Lock size={18} />
+            </div>
+            <span className="text-[11px] font-extrabold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-full">
+              {kpis.retenida.count}
+            </span>
+          </div>
+          <p className="text-xs text-[#6B7280] font-medium">Retenidas (sin $100)</p>
+          <p className="font-heading font-extrabold text-2xl text-slate-700 mt-0.5">
+            ${kpis.retenida.monto.toFixed(2)}
+          </p>
+          <p className="text-[10px] text-[#6B7280] mt-1">
+            {kpis.retenida.activablesCount > 0 && (
+              <span className="text-amber-700 font-semibold">{kpis.retenida.activablesCount} mes actual</span>
+            )}
+            {kpis.retenida.activablesCount > 0 && kpis.retenida.cerradasCount > 0 && ' · '}
+            {kpis.retenida.cerradasCount > 0 && (
+              <span>{kpis.retenida.cerradasCount} mes cerrado</span>
+            )}
+            {kpis.retenida.count === 0 && 'Ninguna retenida'}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setEstadoTab('pagado')}
+          className={`text-left bg-white border-2 rounded-2xl p-4 transition-all ${
+            estadoTab === 'pagado' ? 'border-[#1A4E26] shadow-sm' : 'border-[#DCE7DF] hover:border-[#1A4E26]/40'
+          }`}
+        >
+          <div className="flex items-center justify-between mb-2">
+            <div className="w-9 h-9 bg-[#EBF4ED] text-[#1A4E26] rounded-xl flex items-center justify-center">
+              <CheckCircle2 size={18} />
+            </div>
+            <span className="text-[11px] font-extrabold text-[#1A4E26] bg-[#EBF4ED] px-2 py-0.5 rounded-full">
+              {kpis.pagado.count}
+            </span>
+          </div>
+          <p className="text-xs text-[#6B7280] font-medium">Pagadas</p>
+          <p className="font-heading font-extrabold text-2xl text-[#1A4E26] mt-0.5">
+            ${kpis.pagado.monto.toFixed(2)}
+          </p>
+          <p className="text-[10px] text-[#9CA3AF] mt-1">Liquidadas con comprobante</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setEstadoTab('cancelado')}
+          className={`text-left bg-white border-2 rounded-2xl p-4 transition-all ${
+            estadoTab === 'cancelado' ? 'border-red-400 shadow-sm' : 'border-[#DCE7DF] hover:border-red-300'
+          }`}
+        >
+          <div className="flex items-center justify-between mb-2">
+            <div className="w-9 h-9 bg-red-50 text-red-600 rounded-xl flex items-center justify-center">
+              <AlertCircle size={18} />
+            </div>
+            <span className="text-[11px] font-extrabold text-red-600 bg-red-50 px-2 py-0.5 rounded-full">
+              {kpis.cancelado.count}
+            </span>
+          </div>
+          <p className="text-xs text-[#6B7280] font-medium">Canceladas</p>
+          <p className="font-heading font-extrabold text-2xl text-red-600 mt-0.5">
+            ${kpis.cancelado.monto.toFixed(2)}
+          </p>
+          <p className="text-[10px] text-[#9CA3AF] mt-1">Excluidas del neto</p>
+        </button>
+      </div>
+
+      {/* ── Banner informativo cuando están en pestaña Retenidas ── */}
+      {estadoTab === 'retenida' && (
+        <div className="bg-slate-50 border border-slate-300 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-slate-200 text-slate-700 flex items-center justify-center shrink-0">
+              <Lock size={16} />
+            </div>
+            <div className="text-xs text-slate-700 space-y-0.5">
+              <p className="font-bold text-slate-900">Regla de Retención y Activación Mensual (Hora Ecuador UTC-5)</p>
+              <p>
+                Las comisiones del <strong>mes actual</strong> se liberan automáticamente si el beneficiario realiza un pedido de <strong>$100+</strong> hasta las <strong>23:59 del último día del mes (Ecuador)</strong>. Las de <strong>meses cerrados</strong> quedan vencidas salvo liberación manual por administrador.
+              </p>
+            </div>
+          </div>
+          <div className="inline-flex bg-white border border-slate-300 rounded-xl p-1 shrink-0">
+            {[
+              { key: 'todas' as const, label: 'Todas' },
+              { key: 'mes-actual' as const, label: 'Activables (Mes actual)' },
+              { key: 'mes-cerrado' as const, label: 'Mes cerrado' },
+            ].map((opt) => (
               <button
-                key={lc.nivel}
-                onClick={() => setNivelFilter(lc.nivel)}
-                className={`px-2.5 py-1 rounded-full text-[10px] font-bold transition-all ${
-                  nivelFilter === lc.nivel
-                    ? 'bg-[#D4AF37] text-[#0B2913]'
-                    : 'bg-[#F4F7F5] border border-[#C8D8CB] text-[#6B7280] hover:text-[#111111]'
+                key={opt.key}
+                type="button"
+                onClick={() => setRetenidaSub(opt.key)}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all whitespace-nowrap ${
+                  retenidaSub === opt.key ? 'bg-slate-800 text-white' : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                N{lc.nivel} · {lc.porcentaje}%
+                {opt.label}
               </button>
             ))}
           </div>
-        )}
+        </div>
+      )}
 
-        {/* Search + sort */}
-        <div className="flex flex-wrap items-center gap-3 pt-3 border-t border-[#C8D8CB]/60">
-          <div className="relative flex-1 min-w-[200px]">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9CA3AF]" />
+      {/* ── Buscador y filtros avanzados ── */}
+      <div className="bg-white border border-[#C8D8CB] rounded-2xl p-4 space-y-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#9CA3AF]" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar por nombre, código o descripción..."
-              className="w-full pl-9 pr-3 py-2 bg-[#FAFBFA] border border-[#C8D8CB] rounded-xl text-xs text-[#111111] placeholder:text-[#9CA3AF] focus:outline-none focus:border-[#1A4E26] transition-colors"
+              placeholder="Buscar por beneficiario, origen, código, NV-000..., referencia o descripción..."
+              className="w-full pl-9 pr-3 py-2.5 bg-[#FAFBFA] border border-[#C8D8CB] rounded-xl text-xs text-[#111111] placeholder:text-[#9CA3AF] focus:outline-none focus:border-[#1A4E26]"
             />
           </div>
+
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as SortKey)}
-            className="bg-[#FAFBFA] border border-[#C8D8CB] rounded-xl px-3 py-2 text-xs font-medium text-[#111111] focus:outline-none cursor-pointer"
+            className="bg-[#FAFBFA] border border-[#C8D8CB] rounded-xl px-3 py-2.5 text-xs font-semibold text-[#111111] focus:outline-none cursor-pointer"
           >
             {SORT_OPTIONS.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
           </select>
-          {(estadoTab !== 'pendiente' || tipoFilter !== 'todos' || nivelFilter !== 'todos' || search) && (
+
+          <button
+            type="button"
+            onClick={() => setShowAdvanced((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold border transition-all ${
+              showAdvanced || nivelFilter !== 'todos' || tipoFilter !== 'todos' || minMonto || maxMonto
+                ? 'bg-[#EBF4ED] text-[#1A4E26] border-[#1A4E26]/40'
+                : 'bg-[#FAFBFA] text-[#6B7280] border-[#C8D8CB] hover:text-[#111111]'
+            }`}
+          >
+            <SlidersHorizontal size={13} /> Filtros avanzados
+          </button>
+
+          {hasFilters && (
             <button
+              type="button"
               onClick={resetFilters}
-              className="text-xs text-[#6B7280] hover:text-[#111111] underline flex items-center gap-1"
+              className="text-xs text-[#6B7280] hover:text-[#111111] underline inline-flex items-center gap-1"
             >
-              <X size={11} /> Limpiar filtros
+              <X size={12} /> Limpiar
             </button>
           )}
         </div>
+
+        {showAdvanced && (
+          <div className="pt-3 border-t border-[#E5ECE7] space-y-3">
+            <div className="flex flex-wrap items-center gap-3">
+              {!isAfiliacionScope && hasBinaria && (
+                <div className="flex items-center gap-1 bg-[#FAFBFA] border border-[#C8D8CB] rounded-xl p-1">
+                  <span className="text-[10px] font-bold uppercase text-[#6B7280] px-2">Tipo:</span>
+                  {[
+                    { key: 'todos' as const, label: 'Todos' },
+                    { key: 'nivel' as const, label: 'Por nivel' },
+                    { key: 'binaria' as const, label: 'Binaria' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setTipoFilter(opt.key)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                        tipoFilter === opt.key ? 'bg-[#1A4E26] text-white' : 'text-[#6B7280]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-center gap-1.5 bg-[#FAFBFA] border border-[#C8D8CB] rounded-xl px-3 py-1.5 text-xs">
+                <span className="text-[10px] font-bold uppercase text-[#6B7280]">Comisión $:</span>
+                <input
+                  type="number"
+                  value={minMonto}
+                  onChange={(e) => setMinMonto(e.target.value)}
+                  placeholder="Min"
+                  className="w-16 bg-transparent font-mono text-xs text-[#111111] focus:outline-none"
+                />
+                <span className="text-[#9CA3AF]">–</span>
+                <input
+                  type="number"
+                  value={maxMonto}
+                  onChange={(e) => setMaxMonto(e.target.value)}
+                  placeholder="Max"
+                  className="w-16 bg-transparent font-mono text-xs text-[#111111] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {!isAfiliacionScope && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] uppercase tracking-widest text-[#6B7280] font-bold mr-1 inline-flex items-center gap-1">
+                  <Layers size={11} /> Nivel:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setNivelFilter('todos')}
+                  className={`px-2.5 py-1 rounded-full text-[10px] font-bold transition-all ${
+                    nivelFilter === 'todos' ? 'bg-[#D4AF37] text-[#0B2913]' : 'bg-[#F4F7F5] border border-[#C8D8CB] text-[#6B7280]'
+                  }`}
+                >
+                  Todos
+                </button>
+                {levelCommissions.map((lc) => (
+                  <button
+                    key={lc.nivel}
+                    type="button"
+                    onClick={() => setNivelFilter(lc.nivel)}
+                    className={`px-2.5 py-1 rounded-full text-[10px] font-bold transition-all ${
+                      nivelFilter === lc.nivel ? 'bg-[#D4AF37] text-[#0B2913]' : 'bg-[#F4F7F5] border border-[#C8D8CB] text-[#6B7280]'
+                    }`}
+                  >
+                    N{lc.nivel} ({lc.porcentaje}%)
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* ── Estado tabs ─────────────────── */}
-      <div className="flex gap-1 bg-white border border-[#C8D8CB] rounded-xl p-1 mb-4 w-fit overflow-x-auto">
-        {ESTADO_TABS.map((t) => {
-          const count = estadoCounts[t.key];
-          return (
+      {/* ── Tabs de Estado + Resumen vista actual ── */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex gap-1 bg-white border border-[#C8D8CB] rounded-xl p-1 overflow-x-auto">
+          {ESTADO_TABS.map((t) => (
             <button
               key={t.key}
+              type="button"
               onClick={() => setEstadoTab(t.key)}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all duration-200 whitespace-nowrap inline-flex items-center gap-1.5 ${
-                estadoTab === t.key
-                  ? 'bg-[#1A4E26] text-white shadow-[0_0_8px_rgba(26,78,38,0.2)]'
-                  : 'text-[#6B7280] hover:text-[#111111]'
+              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap inline-flex items-center gap-1.5 ${
+                estadoTab === t.key ? 'bg-[#1A4E26] text-white shadow-xs' : 'text-[#6B7280] hover:text-[#111111]'
               }`}
             >
               {t.label}
-              <span className={`text-[10px] font-bold px-1.5 rounded-full ${
+              <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
                 estadoTab === t.key ? 'bg-white/20 text-white' : 'bg-[#1A4E26]/10 text-[#1A4E26]'
               }`}>
-                {count}
+                {estadoCounts[t.key]}
               </span>
             </button>
-          );
-        })}
+          ))}
+        </div>
+
+        <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#FFFDF2] border border-[#D4AF37]/40 text-xs">
+          <DollarSign size={14} className="text-[#92680A]" />
+          <span className="text-[#6B7280]">Total en vista ({filtered.length}):</span>
+          <strong className="font-heading text-sm text-[#111111]">${montoVistaActual.toFixed(2)}</strong>
+        </div>
       </div>
 
-      {/* ── Tabla ─────────────────── */}
-      <div className="bg-white border border-[#C8D8CB] rounded-2xl overflow-hidden">
+      {/* ── Tabla ── */}
+      <div className="bg-white border border-[#C8D8CB] rounded-2xl overflow-hidden shadow-2xs">
         {loading ? (
           <Spinner />
         ) : filtered.length === 0 ? (
           <div className="px-6 py-16 text-center text-[#6B7280]">
             <TrendingUp size={40} className="mx-auto mb-3 text-[#9CA3AF] opacity-30" />
-            <p className="text-lg font-bold mb-1 text-[#111111]">Sin comisiones</p>
-            <p className="text-sm mb-5">No hay comisiones con los filtros actuales.</p>
-            <button
-              onClick={resetFilters}
-              className="px-5 py-2 rounded-full bg-[#1A4E26] text-white text-xs font-semibold hover:bg-[#163F1E] transition-all"
-            >
-              Limpiar filtros
-            </button>
+            <p className="text-lg font-bold mb-1 text-[#111111]">Sin registros en esta vista</p>
+            <p className="text-sm mb-5">
+              {period.mode === 'current'
+                ? 'No hay registros en el mes actual con este filtro. Puedes ver todos los meses o cambiar de estado.'
+                : 'No hay comisiones que coincidan con los filtros actuales.'}
+            </p>
+            <div className="flex items-center justify-center gap-2 flex-wrap">
+              {period.mode !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setPeriod({ ...period, mode: 'all' })}
+                  className="px-4 py-2 rounded-xl bg-[#EBF4ED] text-[#1A4E26] text-xs font-bold hover:bg-[#D9ECD9]"
+                >
+                  Ver todos los meses
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="px-4 py-2 rounded-xl bg-[#1A4E26] text-white text-xs font-bold hover:bg-[#163F1E]"
+              >
+                Restablecer filtros
+              </button>
+            </div>
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-[#C8D8CB] bg-[#F4F7F5]">
-                  {['Beneficiario', 'Origen', 'Tipo', 'Monto', 'Fecha y hora', 'Estado', 'Acción'].map((h) => (
-                    <th key={h} className="px-5 py-3 text-left text-[#9CA3AF] text-[10px] font-bold uppercase tracking-wider whitespace-nowrap">
+                  {['Beneficiario', 'Origen y Procedencia', 'Conversión', 'Monto', 'Fecha (EC)', 'Estado', 'Cambiar estado / Acción'].map((h) => (
+                    <th key={h} className="px-4 py-3 text-left text-[#6B7280] text-[10px] font-bold uppercase tracking-wider whitespace-nowrap">
                       {h}
                     </th>
                   ))}
@@ -788,79 +910,131 @@ export default function AdminComisiones({ scope = 'no-afiliacion' }: AdminComisi
               </thead>
               <tbody>
                 {filtered.map((c) => {
-                  const porc = c.tipo === 'afiliacion' ? 40 :
-                    c.tipo === 'nivel' && c.nivel_red !== null
-                      ? levelCommissions.find((l) => l.nivel === c.nivel_red)?.porcentaje
-                      : c.tipo === 'binaria' ? 50 : null;
+                  const porc = c.tipo === 'afiliacion'
+                    ? 40
+                    : c.tipo === 'nivel' && c.nivel_red !== null
+                      ? levelCommissions.find((l) => l.nivel === c.nivel_red)?.porcentaje ?? null
+                      : c.tipo === 'binaria'
+                        ? 50
+                        : null;
+                  const allowed = getAllowedComisionTargets(c.estado, isAdmin);
+                  const canSelect = allowed.length > 1;
+                  const retCerrada = c.estado === 'retenida' && isPastEcMonth(c.created_at);
+
                   return (
                     <tr
                       key={c.id}
-                      className="border-b border-[#C8D8CB] last:border-0 hover:bg-[#FAFBFA] transition-colors cursor-pointer"
-                      onClick={() => setDetalle(c)}
+                      onClick={() => setDetalleId(c.id)}
+                      className="border-b border-[#E5ECE7] last:border-0 hover:bg-[#F7FAF8] transition-colors cursor-pointer"
                     >
-                      <td className="px-5 py-3 whitespace-nowrap">
+                      <td className="px-4 py-3 whitespace-nowrap">
                         <p className="text-[#111111] text-xs font-bold">{c.beneficiario_nombre || '—'}</p>
-                        <p className="text-[#1A4E26] text-[10px] font-mono">{c.beneficiario_codigo || ''}</p>
+                        <p className="text-[#1A4E26] text-[10px] font-mono">{c.beneficiario_codigo || '—'}</p>
                       </td>
-                      <td className="px-5 py-3 whitespace-nowrap">
-                        {c.origen_nombre ? (
-                          <>
-                            <p className="text-[#6B7280] text-xs font-medium">{c.origen_nombre}</p>
-                            <p className="text-[#9CA3AF] text-[10px] font-mono">{c.origen_codigo}</p>
-                          </>
-                        ) : <span className="text-[#9CA3AF] text-xs">—</span>}
-                      </td>
-                      <td className="px-5 py-3">
-                        <div className="flex flex-col gap-1">
-                          <span className={`inline-flex items-center gap-1 w-fit px-2 py-0.5 rounded-full text-[10px] font-bold ${tipoBadge(c.tipo)}`}>
-                            {TIPO_LABEL[c.tipo] ?? c.tipo}
-                          </span>
-                          {porc !== null && porc !== undefined && (
-                            <span className="text-[9px] text-[#9CA3AF] font-mono">
-                              {porc}%{c.tipo === 'nivel' && c.nivel_red !== null ? ` · N${c.nivel_red}` : ''}
+
+                      <td className="px-4 py-3">
+                        <p className="text-[#111111] text-xs font-semibold whitespace-nowrap">
+                          {c.origen_nombre || '—'}
+                          {c.origen_codigo && (
+                            <span className="text-[#6B7280] font-mono text-[10px] ml-1.5">({c.origen_codigo})</span>
+                          )}
+                        </p>
+                        <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                          {c.pedido_numero && (
+                            <span className="inline-flex items-center gap-0.5 font-mono text-[10px] font-bold text-[#1A4E26] bg-[#EBF4ED] px-1.5 py-0.5 rounded">
+                              <Receipt size={9} /> NV-{String(c.pedido_numero).padStart(6, '0')}
+                            </span>
+                          )}
+                          {c.pedido_total != null && (
+                            <span className="text-[10px] text-[#6B7280]">
+                              Compra <strong>${Number(c.pedido_total).toFixed(2)}</strong>
                             </span>
                           )}
                         </div>
                       </td>
-                      <td className="px-5 py-3 text-[#111111] font-bold whitespace-nowrap">
-                        ${Number(c.monto).toFixed(2)}
+
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${tipoComisionBadgeClass(c.tipo)}`}>
+                          {tipoComisionLabel(c.tipo)}
+                        </span>
+                        {porc !== null && (
+                          <p className="text-[10px] font-mono font-bold text-[#92680A] mt-0.5">
+                            {porc}%{c.tipo === 'nivel' && c.nivel_red ? ` · Nivel ${c.nivel_red}` : ''}
+                          </p>
+                        )}
                       </td>
-                      <td className="px-5 py-3 whitespace-nowrap">
-                        <p className="text-[#111111] text-xs font-medium">
-                          {new Date(c.created_at).toLocaleDateString('es-EC', { day: '2-digit', month: 'short', year: 'numeric' })}
-                        </p>
-                        <p className="text-[#9CA3AF] text-[10px]">
-                          {new Date(c.created_at).toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit' })}
-                        </p>
-                      </td>
-                      <td className="px-5 py-3">
-                        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${estadoBadge(c.estado)}`}>
-                          {ESTADO_LABEL[c.estado] ?? c.estado}
+
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <span className="font-heading font-extrabold text-sm text-[#111111]">
+                          ${Number(c.monto).toFixed(2)}
                         </span>
                       </td>
-                      <td className="px-5 py-3" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          {c.estado === 'pendiente' ? (
+
+                      <td className="px-4 py-3 whitespace-nowrap text-xs text-[#6B7280]">
+                        {formatEcDateTime(c.created_at)}
+                      </td>
+
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${comisionBadgeClass(c.estado)}`}>
+                          {comisionLabel(c.estado)}
+                        </span>
+                        {c.estado === 'retenida' && (
+                          <p className={`text-[9px] font-bold mt-0.5 ${retCerrada ? 'text-slate-500' : 'text-amber-700'}`}>
+                            {retCerrada ? 'Mes cerrado (vencida)' : 'Mes actual (activable)'}
+                          </p>
+                        )}
+                        {c.estado === 'pagado' && c.voucher_numero && (
+                          <p className="text-[10px] font-mono text-[#1A4E26] mt-0.5 truncate max-w-[110px]">
+                            Ref: {c.voucher_numero}
+                          </p>
+                        )}
+                      </td>
+
+                      <td className="px-4 py-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center gap-1.5">
+                          {canSelect && (
+                            <select
+                              value={c.estado}
+                              disabled={saving}
+                              onChange={(e) => handleEstadoSelect(c, e.target.value as EstadoComision)}
+                              className="bg-white border border-[#C8D8CB] hover:border-[#1A4E26] rounded-xl px-2.5 py-1.5 text-xs font-semibold text-[#111111] focus:outline-none focus:border-[#1A4E26] cursor-pointer"
+                            >
+                              {allowed.map((est) => (
+                                <option key={est} value={est}>
+                                  {comisionLabel(est)}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+
+                          {c.estado === 'pendiente' && (
                             <button
-                              onClick={() => openPayModal(c.id)}
-                              disabled={marking}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1A4E26] text-white text-[11px] font-bold hover:bg-[#163F1E] transition-all disabled:opacity-60 shadow-[0_2px_8px_rgba(26,78,38,0.2)]"
+                              type="button"
+                              onClick={() => openPayModal(c, false)}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#1A4E26] text-white text-[11px] font-bold hover:bg-[#163F1E] transition-colors"
                             >
-                              <CheckCircle2 size={12} /> Pagar
+                              Pagar
                             </button>
-                          ) : c.estado === 'retenida' ? (
-                            <span
-                              title="El beneficiario debe activarse (>= $100 en el mes) para poder pagar esta comision"
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-bold cursor-not-allowed"
+                          )}
+
+                          {c.estado === 'pagado' && (
+                            <button
+                              type="button"
+                              onClick={() => openPayModal(c, true)}
+                              title="Editar voucher / referencia de transferencia"
+                              className="px-2 py-1.5 rounded-lg bg-[#F4F7F5] border border-[#C8D8CB] text-[#1A4E26] text-[11px] font-bold hover:bg-[#EBF4ED]"
                             >
-                              <Lock size={12} /> Bloqueada
-                            </span>
-                          ) : null}
+                              Voucher
+                            </button>
+                          )}
+
                           <button
-                            onClick={() => setDetalle(c)}
-                            className="inline-flex items-center gap-1 text-[#1A4E26] text-[11px] font-bold hover:underline"
+                            type="button"
+                            onClick={() => setDetalleId(c.id)}
+                            title="Ver origen exacto y fórmula de conversión"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#EBF4ED] text-[#1A4E26] text-[11px] font-bold hover:bg-[#D9ECD9]"
                           >
-                            <Eye size={11} /> Detalle
+                            <Eye size={12} /> Origen
                           </button>
                         </div>
                       </td>
@@ -873,132 +1047,219 @@ export default function AdminComisiones({ scope = 'no-afiliacion' }: AdminComisi
         )}
       </div>
 
-      {/* Footer con conteo */}
-      {!loading && filtered.length > 0 && (
-        <div className="mt-3 text-center text-[10px] text-[#9CA3AF]">
-          Mostrando <strong>{filtered.length}</strong> de {comisiones.length} comisiones totales
-        </div>
-      )}
+      {/* ── Modal Detalle de Procedencia ── */}
+      {detalleId && <ComisionDetalleModal comisionId={detalleId} onClose={() => setDetalleId(null)} />}
 
-      {detalle && <DetalleModal comision={detalle} onClose={() => setDetalle(null)} />}
-
-      {/* Modal de pago con voucher opcional — uno a uno */}
+      {/* ── Modal Pagar / Editar Voucher ── */}
       <Modal
-        open={payModalOpen}
-        onClose={closePayModal}
-        title="Registrar pago de comisión"
-        subtitle={comisionEnPago ? `${comisionEnPago.beneficiario_nombre ?? '—'} · ${comisionEnPago.beneficiario_codigo ?? ''}` : ''}
+        open={!!payTarget}
+        onClose={() => { if (!saving) setPayTarget(null); }}
+        title={payEditMode ? 'Actualizar comprobante de pago' : 'Registrar pago de comisión'}
+        subtitle="El comprobante y N° de transferencia quedan visibles para el distribuidor."
         size="md"
-        labelledById="pay-comisiones-title"
+        labelledById="pay-comision-title"
       >
-        <div className="px-6 py-5 space-y-4">
-          {/* Resumen de UNA sola comision */}
-          <div className="bg-[#EBF4ED] border border-[#1A4E26]/20 rounded-xl p-4">
-            <p className="text-[10px] uppercase tracking-widest text-[#1A4E26] font-bold mb-1">Monto a pagar</p>
-            <p className="font-heading font-bold text-2xl text-[#1A4E26]">
-              ${comisionEnPago ? Number(comisionEnPago.monto).toFixed(2) : '0.00'}
-            </p>
-            {comisionEnPago && (
-              <p className="text-[#1A4E26]/80 text-xs mt-1">
-                {TIPO_LABEL[comisionEnPago.tipo] ?? comisionEnPago.tipo}
-                {comisionEnPago.tipo === 'nivel' && comisionEnPago.nivel_red !== null && ` · Nivel ${comisionEnPago.nivel_red}`}
-                {' · '}quedará como <strong>Pagada</strong>.
-              </p>
-            )}
-          </div>
-
-          {/* N° transferencia */}
-          <div>
-            <label htmlFor="voucher-numero" className="block text-[#6B7280] text-xs font-semibold uppercase tracking-wider mb-2">
-              N° de transferencia <span className="text-[#9CA3AF] font-normal">(opcional, recomendado)</span>
-            </label>
-            <input
-              id="voucher-numero"
-              type="text"
-              value={voucherNumero}
-              onChange={(e) => setVoucherNumero(e.target.value)}
-              placeholder="Ej: 0123456789"
-              autoComplete="off"
-              className="w-full bg-white border border-[#C8D8CB] rounded-xl px-4 py-3 text-[#111111] text-sm font-mono placeholder-[#9CA3AF] focus:outline-none focus:border-[#1A4E26] transition-colors"
-            />
-          </div>
-
-          {/* Voucher */}
-          <div>
-            <label className="block text-[#6B7280] text-xs font-semibold uppercase tracking-wider mb-2">
-              Comprobante <span className="text-[#9CA3AF] font-normal">(opcional, recomendado)</span>
-            </label>
-            {voucherPreview ? (
-              <div className="relative rounded-xl overflow-hidden border border-[#C8D8CB] bg-[#F4F7F5]">
-                <img src={voucherPreview} alt="Voucher" className="w-full max-h-56 object-contain" loading="lazy" />
-                <button
-                  type="button"
-                  onClick={() => { setVoucherFile(null); setVoucherPreview(null); }}
-                  className="absolute top-2 right-2 bg-white/95 border border-[#C8D8CB] rounded-lg px-3 py-1.5 text-xs font-semibold text-[#6B7280] hover:text-red-600 transition-colors inline-flex items-center gap-1"
-                >
-                  <X size={12} aria-hidden="true" /> Cambiar
-                </button>
+        {payTarget && (
+          <div className="px-6 py-5 space-y-4">
+            <div className="bg-[#F4F7F5] border border-[#C8D8CB] rounded-xl p-3.5 flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold text-[#111111] flex items-center gap-1.5">
+                  <Users size={13} className="text-[#1A4E26]" /> {payTarget.beneficiario_nombre || '—'}
+                </p>
+                <p className="text-[11px] text-[#6B7280] font-mono">{payTarget.beneficiario_codigo}</p>
               </div>
-            ) : (
-              <label className="relative flex flex-col items-center justify-center gap-2 border-2 border-dashed border-[#C8D8CB] hover:border-[#A8C2AD] rounded-xl p-6 cursor-pointer transition-all bg-[#F4F7F5]">
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,application/pdf"
-                  className="sr-only"
-                  onChange={(e) => { const f = e.target.files?.[0]; if (f) onVoucherFile(f); }}
+              <span className="font-heading font-extrabold text-xl text-[#1A4E26]">
+                ${Number(payTarget.monto).toFixed(2)}
+              </span>
+            </div>
+
+            {payTarget.estado === 'retenida' && isAdmin && (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 space-y-2 text-xs text-amber-900">
+                <label className="flex items-start gap-2 cursor-pointer font-bold">
+                  <input
+                    type="checkbox"
+                    checked={payForceRelease}
+                    onChange={(e) => setPayForceRelease(e.target.checked)}
+                    className="mt-0.5 rounded border-amber-400"
+                  />
+                  <span>Forzar liberación manual de comisión retenida y pagar directamente</span>
+                </label>
+                <textarea
+                  rows={2}
+                  value={payMotivo}
+                  onChange={(e) => setPayMotivo(e.target.value)}
+                  placeholder="Motivo obligatorio para pagar una comisión retenida…"
+                  className="w-full bg-white border border-amber-300 rounded-lg px-3 py-2 text-xs text-[#111111] resize-none focus:outline-none"
                 />
-                <Upload size={22} className="text-[#9CA3AF]" aria-hidden="true" />
-                <div className="text-center">
-                  <p className="text-[#6B7280] text-xs font-medium">Sube el comprobante</p>
-                  <p className="text-[#9CA3AF] text-[10px] mt-0.5">JPG, PNG, PDF · Máx 5 MB</p>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[#6B7280] mb-1.5">
+                N° de transferencia / comprobante
+              </label>
+              <input
+                type="text"
+                value={voucherNumero}
+                onChange={(e) => setVoucherNumero(e.target.value)}
+                placeholder="Ej: TRF-00987654"
+                className="w-full bg-white border border-[#C8D8CB] rounded-xl px-4 py-2.5 text-sm font-mono text-[#111111] focus:outline-none focus:border-[#1A4E26]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[#6B7280] mb-1.5">
+                Imagen o PDF del comprobante {payTarget.voucher_url ? '(opcional — reemplaza el actual)' : '(opcional)'}
+              </label>
+              {voucherPreview ? (
+                <div className="relative rounded-xl border border-[#C8D8CB] overflow-hidden bg-[#FAFBFA]">
+                  <img src={voucherPreview} alt="Comprobante" className="w-full max-h-52 object-contain" />
+                  <button
+                    type="button"
+                    onClick={() => { setVoucherFile(null); setVoucherPreview(null); }}
+                    className="absolute top-2 right-2 bg-white border border-[#C8D8CB] rounded-lg px-2.5 py-1 text-xs font-bold text-red-600"
+                  >
+                    Quitar
+                  </button>
                 </div>
+              ) : (
+                <label className="flex flex-col items-center justify-center gap-2 border-2 border-dashed border-[#C8D8CB] hover:border-[#1A4E26] rounded-xl p-6 cursor-pointer bg-[#FAFBFA]">
+                  <input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    className="sr-only"
+                    onChange={(e) => { const f = e.target.files?.[0]; if (f) onVoucherFile(f); }}
+                  />
+                  <Upload size={20} className="text-[#6B7280]" />
+                  <span className="text-xs text-[#6B7280]">Subir voucher de transferencia (máx. 5 MB)</span>
+                </label>
+              )}
+            </div>
+
+            {payError && (
+              <div className="bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5 text-red-600 text-xs flex items-start gap-2">
+                <AlertCircle size={14} className="shrink-0 mt-0.5" /> {payError}
+              </div>
+            )}
+
+            <div className="flex gap-3 pt-1">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setPayTarget(null)}
+                className="flex-1 py-3 rounded-xl border border-[#C8D8CB] text-[#6B7280] text-sm font-semibold hover:bg-[#F4F7F5]"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void submitPayOrVoucher()}
+                className="flex-[1.5] py-3 rounded-xl bg-[#1A4E26] text-white text-sm font-bold hover:bg-[#163F1E] disabled:opacity-60 inline-flex items-center justify-center gap-2"
+              >
+                <CheckCircle2 size={15} /> {saving ? 'Guardando…' : payEditMode ? 'Guardar comprobante' : 'Confirmar pago'}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* ── Modal Cambio de Estado Sensible ── */}
+      <Modal
+        open={!!stateModal}
+        onClose={() => { if (!saving) setStateModal(null); }}
+        title={stateModal?.title ?? ''}
+        subtitle={
+          stateModal
+            ? `${comisionLabel(stateModal.comision.estado)} → ${comisionLabel(stateModal.targetEstado)}`
+            : ''
+        }
+        size="md"
+        labelledById="state-comision-title"
+      >
+        {stateModal && (
+          <div className="px-6 py-5 space-y-4">
+            <div
+              className={`rounded-xl p-4 border flex items-start gap-3 text-xs leading-relaxed ${
+                stateModal.tone === 'danger'
+                  ? 'bg-red-50 border-red-200 text-red-900'
+                  : stateModal.tone === 'warn'
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-[#EBF4ED] border-[#1A4E26]/25 text-[#1A4E26]'
+              }`}
+            >
+              {stateModal.tone === 'danger' ? (
+                <ShieldAlert size={18} className="text-red-600 shrink-0 mt-0.5" />
+              ) : stateModal.tone === 'warn' ? (
+                <RotateCcw size={18} className="text-amber-600 shrink-0 mt-0.5" />
+              ) : (
+                <CheckCircle2 size={18} className="text-[#1A4E26] shrink-0 mt-0.5" />
+              )}
+              <p>{stateModal.warning}</p>
+            </div>
+
+            {stateModal.allowForceRelease && (
+              <label className="flex items-start gap-2.5 bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={stateForceRelease}
+                  onChange={(e) => setStateForceRelease(e.target.checked)}
+                  className="mt-0.5 rounded border-amber-400"
+                />
+                <span>
+                  <strong>Forzar liberación manual (solo Admin):</strong> omite la validación de compra de $100 en ese mes (requiere motivo obligatorio).
+                </span>
               </label>
             )}
-            {voucherFile && (
-              <p className="text-[#1A4E26] text-[11px] mt-1.5 flex items-center gap-1.5">
-                <CheckCircle2 size={12} aria-hidden="true" />
-                <span className="font-medium">{voucherFile.name}</span>
-                <span className="text-[#9CA3AF]">({(voucherFile.size / 1024).toFixed(0)} KB)</span>
-              </p>
-            )}
-          </div>
 
-          {payError && (
-            <div className="bg-red-50 border border-red-200 rounded-xl px-3 py-2 text-red-600 text-xs flex items-start gap-2">
-              <AlertCircle size={13} className="shrink-0 mt-0.5" aria-hidden="true" />
-              {payError}
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-[#6B7280] mb-1.5">
+                Motivo {stateModal.requireMotivo || stateForceRelease ? '(obligatorio) *' : '(opcional)'}
+              </label>
+              <textarea
+                rows={3}
+                value={stateMotivo}
+                onChange={(e) => setStateMotivo(e.target.value)}
+                placeholder="Explica el motivo de este cambio de estado para el registro de auditoría…"
+                className="w-full bg-white border border-[#C8D8CB] rounded-xl px-4 py-2.5 text-sm text-[#111111] focus:outline-none focus:border-[#1A4E26] resize-none"
+              />
             </div>
-          )}
 
-          <div className="flex gap-3 pt-2">
-            <button
-              type="button"
-              onClick={closePayModal}
-              disabled={marking}
-              className="flex-1 py-3 rounded-xl border border-[#C8D8CB] text-[#6B7280] text-sm font-medium hover:border-[#A8C2AD] transition-all disabled:opacity-50"
-            >
-              Cancelar
-            </button>
-            <button
-              type="button"
-              onClick={markAsPaid}
-              disabled={marking}
-              className="flex-[1.5] py-3 rounded-xl bg-[#1A4E26] text-white text-sm font-bold hover:bg-[#163F1E] transition-all disabled:opacity-60 inline-flex items-center justify-center gap-2"
-            >
-              {marking ? (
-                <>
-                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  Procesando…
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 size={14} aria-hidden="true" />
-                  Confirmar pago
-                </>
-              )}
-            </button>
+            {stateError && (
+              <div className="bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5 text-red-600 text-xs flex items-start gap-2">
+                <AlertCircle size={14} className="shrink-0 mt-0.5" /> {stateError}
+              </div>
+            )}
+
+            <div className="flex gap-3">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setStateModal(null)}
+                className="flex-1 py-3 rounded-xl border border-[#C8D8CB] text-[#6B7280] text-sm font-semibold hover:bg-[#F4F7F5]"
+              >
+                Volver
+              </button>
+              <button
+                type="button"
+                disabled={
+                  saving ||
+                  ((stateModal.requireMotivo || stateForceRelease) && stateMotivo.trim().length < 4)
+                }
+                onClick={() => void submitStateModal()}
+                className={`flex-[1.5] py-3 rounded-xl text-white text-sm font-bold disabled:opacity-50 ${
+                  stateModal.tone === 'danger'
+                    ? 'bg-red-600 hover:bg-red-700'
+                    : stateModal.tone === 'warn'
+                      ? 'bg-amber-600 hover:bg-amber-700'
+                      : 'bg-[#1A4E26] hover:bg-[#163F1E]'
+                }`}
+              >
+                {saving ? 'Aplicando…' : `Confirmar → ${comisionLabel(stateModal.targetEstado)}`}
+              </button>
+            </div>
           </div>
-        </div>
+        )}
       </Modal>
     </div>
   );

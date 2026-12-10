@@ -13,6 +13,7 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/auth';
 import { useCart } from '../../lib/cart';
 import { logger } from '../../lib/logger';
+import { getCurrentEcMonth, getEcMonthBoundsIso } from '../../lib/ecuadorTime';
 import {
   type PaymentMethod,
   getPayPalClientId,
@@ -145,14 +146,14 @@ export default function NuevoPedido() {
   useEffect(() => {
     if (!user) return;
     async function checkMonthly() {
-      const now = new Date();
-      const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+      const { startIso, endIso } = getEcMonthBoundsIso(getCurrentEcMonth());
       const { data } = await supabase
         .from('pedidos')
         .select('id, total, estado')
         .eq('distribuidor_id', user!.id)
         .in('estado', ['procesando', 'enviado', 'entregado'])
-        .gte('created_at', startOfMonth);
+        .gte('created_at', startIso)
+        .lt('created_at', endIso);
 
       const all = (data ?? []) as { id: string; total: number }[];
       const totalMesAcum = all.reduce((s, p) => s + Number(p.total), 0);
@@ -199,8 +200,9 @@ export default function NuevoPedido() {
     setVoucherPreview(null);
     expiresAtRef.current = Date.now() + PAY_WINDOW_SECONDS * 1000;
     setSecondsLeft(PAY_WINDOW_SECONDS);
-    // BIZ-005: nueva sesión de checkout → nueva idempotency_key
+    // BIZ-005: nueva sesión de checkout → nueva idempotency_key (UUID puro) y nueva referencia Payphone
     idempotencyKeyRef.current = crypto.randomUUID();
+    payPhoneTransactionIdRef.current = `sumak-${crypto.randomUUID()}`;
     setSelectedPaymentMethod('transferencia');
     setStep('pay');
   }
@@ -391,7 +393,9 @@ export default function NuevoPedido() {
         return;
       }
 
-      persistPendingExternalCheckout('payphone', items, notes, payPhoneTransactionIdRef.current);
+      // Importante: guardar UUID puro para submit_pedido(p_idempotency_key uuid),
+      // manteniendo payPhoneTransactionIdRef solo para clientTransactionId de Payphone.
+      persistPendingExternalCheckout('payphone', items, notes, idempotencyKeyRef.current);
       setError('');
       return;
     }

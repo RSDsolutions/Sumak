@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'motion/react';
-import { GraduationCap, Lock, AtSign, ArrowRight, Leaf } from 'lucide-react';
+import { GraduationCap, Lock, AtSign, Mail, CreditCard, ArrowRight, Leaf } from 'lucide-react';
 import { useAuth } from '../../lib/auth';
 import { supabase } from '../../lib/supabase';
 import { useSEO } from '../../lib/seo';
@@ -29,9 +29,9 @@ export default function LoginAcademia() {
     if (['admin', 'user', 'estudiante'].includes(lower)) {
       return lower;
     }
-    if (trimmed.includes('@')) return trimmed;
-    // Intentar resolver como username
-    const { data } = await supabase.rpc('get_email_for_login', { p_username: lower });
+    if (trimmed.includes('@') && !trimmed.startsWith('@')) return lower;
+    // Resolver por username o cédula
+    const { data } = await supabase.rpc('get_email_for_login', { p_username: trimmed });
     return data as string | null;
   }
 
@@ -42,12 +42,12 @@ export default function LoginAcademia() {
     try {
       const resolvedEmail = await resolveEmail(email);
       if (!resolvedEmail) {
-        setError('No encontramos una cuenta con esos datos. Verifica tu correo.');
+        setError('No encontramos una cuenta con esos datos. Verifica tu usuario, cédula o correo.');
         return;
       }
       const { error: signInError, profile } = await signIn(resolvedEmail, password);
       if (signInError) {
-        setError('Correo o contraseña incorrectos. Intenta de nuevo.');
+        setError('Credenciales incorrectas. Verifica tus datos e intenta de nuevo.');
       } else {
         // Usuarios de academia gratuita tienen código ACE-. Los afiliados van a la plataforma.
         const isAcademyFree = profile?.codigo_distribuidor?.startsWith('ACE-') ?? true;
@@ -65,7 +65,7 @@ export default function LoginAcademia() {
   async function handleForgotPassword() {
     const resolvedEmail = await resolveEmail(email);
     if (!resolvedEmail) {
-      setError('Ingresa tu correo electrónico primero.');
+      setError('Ingresa tu usuario, cédula o correo electrónico primero.');
       return;
     }
     await supabase.auth.resetPasswordForEmail(resolvedEmail, {
@@ -118,16 +118,22 @@ export default function LoginAcademia() {
               )}
 
               <div>
-                <label className="block text-sm font-semibold text-white/70 mb-1.5">Correo o Usuario</label>
+                <label className="block text-sm font-semibold text-white/70 mb-1.5">Usuario, Cédula o Correo</label>
                 <div className="relative">
-                  <AtSign size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/30" />
+                  {email.includes('@') && !email.startsWith('@') ? (
+                    <Mail size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/30" />
+                  ) : /^[\d\s-]+$/.test(email.trim()) && email.trim().length >= 3 ? (
+                    <CreditCard size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/30" />
+                  ) : (
+                    <AtSign size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-white/30" />
+                  )}
                   <input
                     type="text"
                     value={email}
                     onChange={e => setEmail(e.target.value)}
                     required
-                    autoComplete="email"
-                    placeholder="tu@correo.com"
+                    autoComplete="username"
+                    placeholder="usuario, 0912345678 o tu@correo.com"
                     className="w-full pl-10 pr-4 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-white/30 focus:outline-none focus:ring-2 focus:ring-[#D4AF37]/50 focus:border-[#D4AF37]/50 transition"
                   />
                 </div>

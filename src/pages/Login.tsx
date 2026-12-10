@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'motion/react';
-import { Lock, AtSign, Mail, CheckCircle2, ShieldCheck } from 'lucide-react';
+import { Lock, AtSign, Mail, CreditCard, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { supabase } from '../lib/supabase';
 import { useSEO } from '../lib/seo';
@@ -15,8 +15,8 @@ export default function Login() {
     noindex: true,
   });
 
-  // Identifier puede ser email o username. La traduccion username -> email
-  // ocurre antes de signIn via RPC get_email_for_login (mig 022).
+  // Identifier puede ser usuario, cédula o correo electrónico.
+  // La traducción a email ocurre antes de signIn via RPC get_email_for_login.
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -36,11 +36,13 @@ export default function Login() {
     if (['admin', 'user', 'estudiante'].includes(lower)) {
       return lower;
     }
-    // Si parece email, lo usamos tal cual.
-    if (trimmed.includes('@')) return trimmed;
-    // Si no, lo tratamos como username y traducimos a email.
+    // Si parece email (contiene @ y no empieza con @), lo usamos tal cual.
+    if (trimmed.includes('@') && !trimmed.startsWith('@')) {
+      return lower;
+    }
+    // Si no, resolvemos por username (con o sin @) o número de cédula (con o sin guiones/espacios).
     const { data, error: rpcError } = await supabase.rpc('get_email_for_login', {
-      p_username: lower,
+      p_username: trimmed,
     });
     if (rpcError || !data) return null;
     return data as string;
@@ -58,7 +60,7 @@ export default function Login() {
 
       const resolvedEmail = await resolveEmail(identifier);
       if (!resolvedEmail) {
-        setError('Credenciales incorrectas. Verifica tu usuario y contraseña.');
+        setError('Credenciales incorrectas. Verifica tu usuario, cédula o correo y tu contraseña.');
         return;
       }
       const { error: signInError, profile } = await signIn(
@@ -83,7 +85,7 @@ export default function Login() {
   async function handleForgotPassword() {
     const resolvedEmail = await resolveEmail(identifier);
     if (!resolvedEmail) {
-      setError('Ingresa tu email o usuario primero para restablecer la contraseña.');
+      setError('Ingresa tu usuario, cédula o correo electrónico primero para restablecer la contraseña.');
       return;
     }
     setResetLoading(true);
@@ -133,11 +135,13 @@ export default function Login() {
 
               <div>
                 <label htmlFor="login-identifier" className="block text-[#6B7280] text-xs font-semibold uppercase tracking-wider mb-2">
-                  Usuario o Email
+                  Usuario, Cédula o Correo electrónico
                 </label>
                 <div className="relative">
-                  {identifier.includes('@') ? (
+                  {identifier.includes('@') && !identifier.startsWith('@') ? (
                     <Mail size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9CA3AF]" />
+                  ) : /^[\d\s-]+$/.test(identifier.trim()) && identifier.trim().length >= 3 ? (
+                    <CreditCard size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9CA3AF]" />
                   ) : (
                     <AtSign size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9CA3AF]" />
                   )}
@@ -148,10 +152,13 @@ export default function Login() {
                     autoComplete="username"
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="juanperez o tu@email.com"
+                    placeholder="juanperez, 0912345678 o tu@email.com"
                     className="w-full bg-white border border-[#C8D8CB] rounded-xl pl-11 pr-4 py-3.5 text-[#111111] text-sm placeholder-[#9CA3AF] focus:outline-none focus:border-[#1A4E26] transition-colors duration-200"
                   />
                 </div>
+                <p className="text-[11px] text-[#9CA3AF] mt-1.5">
+                  Puedes ingresar con tu nombre de usuario, número de cédula o correo.
+                </p>
               </div>
 
               <div>

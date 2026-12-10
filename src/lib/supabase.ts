@@ -31,6 +31,7 @@ export async function callEdgeFunction<TResp = unknown>(
     | 'approve-afiliacion'
     | 'sign-voucher-url'
     | 'admin-staff-update'
+    | 'admin-user-manage'
     | 'payphone-create-payment'
     | 'payphone-confirm-payment'
     | 'paypal-create-order'

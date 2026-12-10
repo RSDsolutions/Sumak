@@ -36,6 +36,10 @@ interface AdminKpisRpc {
   afiliaciones_pendientes: number;
   distribuidores_activos: number;
   comisiones_pendientes_monto: string | number;
+  comisiones_pendientes_red_dist_monto?: string | number;
+  comisiones_pendientes_afiliacion_monto?: string | number;
+  comisiones_pendientes_admin_monto?: string | number;
+  comisiones_retenidas_mes_monto?: string | number;
   pedidos_mes_count: number;
 }
 
@@ -53,6 +57,9 @@ interface DashboardStats {
   solicitudesPendientes: number;
   distribuidoresActivos: number;
   comisionesPendientes: number;
+  comisionesRedDist: number;
+  comisionesAfiliacion: number;
+  comisionesAdmin: number;
   pedidosMes: number;
   pedidosPorProcesar: number;
   // Academia SUMAK
@@ -223,6 +230,9 @@ export default function AdminDashboard() {
           solicitudesPendientes: Number(kpis.afiliaciones_pendientes ?? 0),
           distribuidoresActivos: Number(kpis.distribuidores_activos ?? 0),
           comisionesPendientes: Number(kpis.comisiones_pendientes_monto ?? 0),
+          comisionesRedDist: Number(kpis.comisiones_pendientes_red_dist_monto ?? 0),
+          comisionesAfiliacion: Number(kpis.comisiones_pendientes_afiliacion_monto ?? 0),
+          comisionesAdmin: Number(kpis.comisiones_pendientes_admin_monto ?? 0),
           pedidosMes: Number(kpis.pedidos_mes_count ?? 0),
           pedidosPorProcesar: pedidosProcRes.count ?? 0,
           cursosPublicados,
@@ -480,7 +490,7 @@ export default function AdminDashboard() {
               to="/admin/comisiones"
               label="Comisiones por Pagar"
               value={`$${(stats?.comisionesPendientes ?? 0).toFixed(2)}`}
-              sub="Pendientes de liquidación y voucher"
+              sub={`Red $${(stats?.comisionesRedDist ?? 0).toFixed(2)} · Bonos $${(stats?.comisionesAfiliacion ?? 0).toFixed(2)} · Admin $${(stats?.comisionesAdmin ?? 0).toFixed(2)}`}
               icon={<DollarSign size={20} className="text-[#92680A]" />}
               iconBg="bg-[#FEF6E9] border border-[#E8C97A]/70"
               delay={0.09}

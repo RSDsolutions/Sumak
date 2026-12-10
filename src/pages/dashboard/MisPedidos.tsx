@@ -13,6 +13,8 @@ import { useToast } from '../../lib/toast';
 import Modal from '../../components/Modal';
 import type { Pedido, PedidoItem, EstadoPedido } from '../../lib/types';
 import { pedidoBadgeClass } from '../../lib/badges';
+import { isCurrentEcMonth } from '../../lib/ecuadorTime';
+import { affiliatePackages } from '../../data';
 import NotaVenta, { type NotaVentaData } from '../../components/NotaVenta';
 
 function Spinner() {
@@ -403,11 +405,7 @@ export default function MisPedidos() {
       completados: completados.length,
       totalGastado,
       ahorro: ahorroEstimado,
-      mesActivo: completados.some((p) => {
-        const d = new Date(p.created_at);
-        const now = new Date();
-        return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear() && Number(p.total) >= 100;
-      }),
+      mesActivo: completados.some((p) => isCurrentEcMonth(p.created_at) && Number(p.total) >= 100),
     };
   }, [pedidos]);
 
@@ -545,13 +543,32 @@ export default function MisPedidos() {
                   </div>
 
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-0.5">
+                    <div className="flex items-center gap-2 mb-0.5 flex-wrap">
                       <p className="text-[#111111] text-sm font-bold">
+                        {p.numero_pedido ? `NV-${String(p.numero_pedido).padStart(6, '0')} · ` : ''}
                         {itemCount} producto{itemCount !== 1 ? 's' : ''}
                       </p>
                       <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold capitalize ${estadoBadge(p.estado)}`}>
                         {ESTADO_LABELS[p.estado] ?? p.estado}
                       </span>
+                      {p.es_pedido_inicial && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#D4AF37]/15 text-[#92680A] border border-[#D4AF37]/30">
+                          Pack inicial
+                        </span>
+                      )}
+                      {p.es_pedido_inicial && !p.pack_armado && p.estado !== 'cancelado' && (() => {
+                        const myPack = affiliatePackages.find((pk) => pk.paqueteKey === profile?.paquete);
+                        if (!myPack) return null;
+                        return (
+                          <Link
+                            to={`/dashboard/tienda/pack/${myPack.slug}?inicial=${p.id}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#1A4E26] text-white hover:bg-[#163F1E]"
+                          >
+                            Elegir productos →
+                          </Link>
+                        );
+                      })()}
                     </div>
                     <p className="text-[#6B7280] text-xs truncate">
                       {productNames}{hasMore && '...'}

@@ -4,12 +4,14 @@ import { motion } from 'motion/react';
 import {
   Users, Network, Search, Crown, User, ChevronRight, ChevronDown,
   Star, Sparkles, Layers, TrendingUp, Award, ZoomIn, ZoomOut, Maximize2,
-  RefreshCw, Move,
+  RefreshCw, Move, Code2, GitBranch,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../lib/auth';
 import { useAdminBasePath } from '../../lib/useAdminBasePath';
 import { displayName } from '../../lib/profile';
 import type { NodoBinario, Profile } from '../../lib/types';
+import DevMoveNodeModal from '../../components/DevMoveNodeModal';
 
 // Estilos de posicion en el arbol: izq verde + flecha, der verde + flecha,
 // frontal dorado con estrella. Se usa en card y tabla.
@@ -248,7 +250,7 @@ function TreeBranches({ children, gap = 32, drop = 28 }: { children: React.React
 }
 
 // ── Distributor card (no children rendered here, just the box) ──
-function DistribCard({ node }: { node: TreeNode }) {
+function DistribCard({ node, devMode, onRelocate }: { node: TreeNode; devMode?: boolean; onRelocate?: (node: TreeNode) => void }) {
   const basePath = useAdminBasePath();
   const pkg = node.profile.paquete ?? 'basico';
   const style = paqueteStyles[pkg] ?? paqueteStyles.basico;
@@ -259,60 +261,73 @@ function DistribCard({ node }: { node: TreeNode }) {
   const sinPerfil = !node.profile.nombre_completo;
 
   return (
-    <Link
-      to={`${basePath}/distribuidores/${node.profile.id}`}
-      className={`group block border-2 rounded-2xl p-3 w-44 text-center hover:shadow-[0_8px_24px_rgba(26,78,38,0.15)] transition-all relative ${style.border} ${style.bg}`}
-    >
-      {/* Badge de posición flotante arriba a la derecha — diferenciación visual fuerte */}
-      <div
-        className={`absolute -top-2 -right-2 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider border ${posStyle.bg} ${posStyle.text} ${posStyle.border} shadow-sm`}
-        title={posStyle.label}
+    <div className="relative">
+      <Link
+        to={`${basePath}/distribuidores/${node.profile.id}`}
+        className={`group block border-2 rounded-2xl p-3 w-44 text-center hover:shadow-[0_8px_24px_rgba(26,78,38,0.15)] transition-all relative ${
+          devMode ? 'border-amber-400 ring-2 ring-amber-200/70' : style.border
+        } ${style.bg}`}
       >
-        <span>{posStyle.icon}</span>
-        <span>{posStyle.label}</span>
-      </div>
+        {/* Badge de posición flotante arriba a la derecha — diferenciación visual fuerte */}
+        <div
+          className={`absolute -top-2 -right-2 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider border ${posStyle.bg} ${posStyle.text} ${posStyle.border} shadow-sm`}
+          title={posStyle.label}
+        >
+          <span>{posStyle.icon}</span>
+          <span>{posStyle.label}</span>
+        </div>
 
-      <div className={`w-9 h-9 rounded-xl mx-auto mb-2 flex items-center justify-center bg-white ${style.text} border ${style.border}`}>
-        <User size={16} />
-      </div>
-      <p className={`font-mono text-[11px] font-bold mb-0.5 ${style.text}`}>
-        {node.profile.codigo_distribuidor ?? '—'}
-      </p>
-      {node.profile.username && (
-        <p className="text-[#1A4E26] text-[10px] font-bold mb-1 truncate" title={`@${node.profile.username}`}>
-          @{node.profile.username}
+        <div className={`w-9 h-9 rounded-xl mx-auto mb-2 flex items-center justify-center bg-white ${style.text} border ${style.border}`}>
+          <User size={16} />
+        </div>
+        <p className={`font-mono text-[11px] font-bold mb-0.5 ${style.text}`}>
+          {node.profile.codigo_distribuidor ?? '—'}
         </p>
+        {node.profile.username && (
+          <p className="text-[#1A4E26] text-[10px] font-bold mb-1 truncate" title={`@${node.profile.username}`}>
+            @{node.profile.username}
+          </p>
+        )}
+        <p
+          className={`text-[11px] font-bold leading-tight line-clamp-2 mb-1 ${sinPerfil ? 'text-[#9CA3AF] italic' : 'text-[#111111]'}`}
+          title={nombre}
+        >
+          {sinPerfil ? 'Perfil sin completar' : nombre}
+        </p>
+        <p className="text-[#D4AF37] text-[10px] font-bold">★ {node.profile.puntos ?? 0} pts</p>
+        <div className={`mt-1 inline-block px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${style.text} bg-white/70`}>
+          {style.label}
+        </div>
+        {total > 0 && (
+          <p className="text-[9px] mt-1 text-[#9CA3AF]">+{total} en su red</p>
+        )}
+      </Link>
+      {devMode && onRelocate && node.profile.rol !== 'admin' && (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); onRelocate(node); }}
+          className="mt-1.5 w-full inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-extrabold shadow-sm transition-colors"
+        >
+          <GitBranch size={10} /> Reubicar
+        </button>
       )}
-      <p
-        className={`text-[11px] font-bold leading-tight line-clamp-2 mb-1 ${sinPerfil ? 'text-[#9CA3AF] italic' : 'text-[#111111]'}`}
-        title={nombre}
-      >
-        {sinPerfil ? 'Perfil sin completar' : nombre}
-      </p>
-      <p className="text-[#D4AF37] text-[10px] font-bold">★ {node.profile.puntos ?? 0} pts</p>
-      <div className={`mt-1 inline-block px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${style.text} bg-white/70`}>
-        {style.label}
-      </div>
-      {total > 0 && (
-        <p className="text-[9px] mt-1 text-[#9CA3AF]">+{total} en su red</p>
-      )}
-    </Link>
+    </div>
   );
 }
 
 // ── Recursive subtree: card + its children with proper tree branches ──
-function BinaryNodeCard({ node, depth, maxDepth }: { node: TreeNode; depth: number; maxDepth: number }) {
+function BinaryNodeCard({ node, depth, maxDepth, devMode, onRelocate }: { node: TreeNode; depth: number; maxDepth: number; devMode?: boolean; onRelocate?: (node: TreeNode) => void }) {
   if (depth > maxDepth) return null;
 
   const showChildren = node.children.length > 0 && depth < maxDepth;
 
   return (
     <div className="flex flex-col items-center">
-      <DistribCard node={node} />
+      <DistribCard node={node} devMode={devMode} onRelocate={onRelocate} />
       {showChildren && (
         <TreeBranches gap={24}>
           {node.children.map((child) => (
-            <BinaryNodeCard key={child.id} node={child} depth={depth + 1} maxDepth={maxDepth} />
+            <BinaryNodeCard key={child.id} node={child} depth={depth + 1} maxDepth={maxDepth} devMode={devMode} onRelocate={onRelocate} />
           ))}
         </TreeBranches>
       )}
@@ -322,6 +337,7 @@ function BinaryNodeCard({ node, depth, maxDepth }: { node: TreeNode; depth: numb
 
 export default function AdminRed() {
   const basePath = useAdminBasePath();
+  const { isAdmin } = useAuth();
   const [adminNode, setAdminNode] = useState<TreeNode | null>(null);
   const [allNodes, setAllNodes] = useState<TreeNode[]>([]);
   const [loading, setLoading] = useState(true);
@@ -331,9 +347,11 @@ export default function AdminRed() {
   const [search, setSearch] = useState('');
   const [showTable, setShowTable] = useState(true);
   const [filterPaquete, setFilterPaquete] = useState<string>('todos');
+  const [devMode, setDevMode] = useState(false);
+  const [relocateTarget, setRelocateTarget] = useState<TreeNode | null>(null);
 
-  useEffect(() => {
-    async function load() {
+  const loadTree = useCallback(async () => {
+      setLoading(true);
       try {
         // Cargar TODOS los profiles primero (no solo los que tienen nodo)
         const { data: perfiles } = await supabase.from('profiles').select('*');
@@ -412,9 +430,11 @@ export default function AdminRed() {
       } finally {
         setLoading(false);
       }
-    }
-    load();
   }, []);
+
+  useEffect(() => {
+    void loadTree();
+  }, [loadTree]);
 
   const frontales = adminNode?.children ?? [];
   const totalRed = adminNode ? countNodes(adminNode) - 1 : 0;
@@ -441,16 +461,51 @@ export default function AdminRed() {
 
   return (
     <div>
-      {/* Header */}
-      <div className="mb-6">
-        <h1 className="font-heading font-bold text-2xl sm:text-3xl text-[#111111] flex items-center gap-2">
-          <Network size={26} className="text-[#1A4E26]" />
-          Red Binaria
-        </h1>
-        <p className="text-[#6B7280] text-sm mt-1">
-          Sistema Frontal Directo Binario Continuo · El admin puede tener N frontales · Bajo cada frontal el árbol es estrictamente binario
-        </p>
+      {/* Header + Modo Desarrollador (Solo Admin) */}
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="font-heading font-bold text-2xl sm:text-3xl text-[#111111] flex items-center gap-2">
+            <Network size={26} className="text-[#1A4E26]" />
+            Red Binaria
+          </h1>
+          <p className="text-[#6B7280] text-sm mt-1">
+            Sistema Frontal Directo Binario Continuo · El admin puede tener N frontales · Bajo cada frontal el árbol es estrictamente binario
+          </p>
+        </div>
+
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => setDevMode((v) => !v)}
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold border-2 transition-all shrink-0 ${
+              devMode
+                ? 'bg-[#111827] text-amber-300 border-amber-400 shadow-md'
+                : 'bg-white text-[#111827] border-[#C8D8CB] hover:border-amber-400'
+            }`}
+          >
+            <Code2 size={15} className={devMode ? 'text-amber-400' : 'text-[#6B7280]'} />
+            {devMode ? 'Modo Desarrollador: ACTIVO' : 'Activar Modo Desarrollador'}
+          </button>
+        )}
       </div>
+
+      {isAdmin && devMode && (
+        <div className="mb-5 rounded-2xl border-2 border-amber-400 bg-gradient-to-r from-[#111827] to-[#1F2937] text-white p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-amber-400/20 text-amber-300 flex items-center justify-center shrink-0">
+              <Code2 size={18} />
+            </div>
+            <div className="text-xs space-y-0.5">
+              <p className="font-extrabold text-amber-300 uppercase tracking-wider">
+                Modo Desarrollador Activado — Reubicación de Nodos en Red Binaria
+              </p>
+              <p className="text-slate-300 leading-relaxed">
+                Haz clic en <strong>Reubicar</strong> sobre cualquier distribuidor en la tabla o en el árbol. Antes de aplicar el cambio verás un <strong>simulador de impacto</strong> (descendientes, niveles, nuevos uplines y advertencias) y el movimiento quedará registrado en auditoría.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Stat cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
@@ -573,7 +628,7 @@ export default function AdminRed() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-[#C8D8CB] bg-[#F4F7F5]">
-                  {['Distribuidor', 'Paquete', 'Puntos', 'Posición', 'Nivel', 'Upline', 'Estado'].map((h) => (
+                  {['Distribuidor', 'Paquete', 'Puntos', 'Posición', 'Nivel', 'Upline', 'Estado', ...(isAdmin && devMode ? ['Modo Dev'] : [])].map((h) => (
                     <th key={h} className="px-4 py-2.5 text-left text-[#9CA3AF] text-[10px] font-bold uppercase tracking-wider whitespace-nowrap">
                       {h}
                     </th>
@@ -627,6 +682,17 @@ export default function AdminRed() {
                           {node.profile.estado}
                         </span>
                       </td>
+                      {isAdmin && devMode && (
+                        <td className="px-4 py-2.5 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => setRelocateTarget(node)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold transition-colors"
+                          >
+                            <GitBranch size={12} /> Reubicar
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -708,6 +774,8 @@ export default function AdminRed() {
                           node={frontal}
                           depth={0}
                           maxDepth={maxDepth - 1}
+                          devMode={isAdmin && devMode}
+                          onRelocate={(n) => setRelocateTarget(n)}
                         />
                       ))}
                     </TreeBranches>
@@ -756,6 +824,16 @@ export default function AdminRed() {
           </div>
         </div>
       </div>
+
+      {relocateTarget && isAdmin && (
+        <DevMoveNodeModal
+          targetProfileId={relocateTarget.profile.id}
+          targetName={displayName(relocateTarget.profile)}
+          targetCodigo={relocateTarget.profile.codigo_distribuidor}
+          onClose={() => setRelocateTarget(null)}
+          onSuccess={() => { void loadTree(); }}
+        />
+      )}
     </div>
   );
 }

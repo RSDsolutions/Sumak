@@ -8,6 +8,7 @@ import {
 import { supabase } from '../../lib/supabase';
 import { useAdminBasePath } from '../../lib/useAdminBasePath';
 import type { Profile, EstadoDistribuidor } from '../../lib/types';
+import { getCurrentEcMonth, getEcMonthBoundsIso } from '../../lib/ecuadorTime';
 
 type EstadoTab = 'todos' | EstadoDistribuidor;
 type PaqueteFilter = 'todos' | 'basico' | 'emprendedor' | 'lider' | 'sin-paquete';
@@ -65,8 +66,7 @@ export default function Distribuidores() {
     async function load() {
       setLoading(true);
       try {
-        const now = new Date();
-        const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+        const { startIso, endIso } = getEcMonthBoundsIso(getCurrentEcMonth());
 
         const [{ data: profiles }, { data: pedidos }] = await Promise.all([
           supabase
@@ -79,7 +79,8 @@ export default function Distribuidores() {
             .select('distribuidor_id, total, estado')
             .in('estado', ['procesando', 'enviado', 'entregado'])
             .gte('total', 100)
-            .gte('created_at', startOfMonth),
+            .gte('created_at', startIso)
+            .lt('created_at', endIso),
         ]);
 
         const activosMes = new Set<string>(

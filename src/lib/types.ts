@@ -95,6 +95,10 @@ export interface Pedido {
   incidencia: string | null;
   /** Cuando se reportó la incidencia. */
   incidencia_at: string | null;
+  /** True si este pedido corresponde al pack inicial obligatorio de afiliación. */
+  es_pedido_inicial?: boolean;
+  /** True cuando el distribuidor ya eligió los productos de su pack inicial. */
+  pack_armado?: boolean;
   created_at: string;
   updated_at: string;
   // joined
@@ -133,6 +137,143 @@ export interface Comision {
   // joined
   beneficiario?: Profile;
   origen?: Profile;
+  pedido?: Pick<Pedido, 'id' | 'numero_pedido' | 'total' | 'puntos_generados' | 'estado' | 'es_pedido_inicial' | 'created_at'> | null;
+}
+
+export interface ComisionDetalleResponse {
+  comision: {
+    id: string;
+    tipo: TipoComision;
+    nivel_red: number | null;
+    monto: number;
+    estado: EstadoComision;
+    descripcion: string | null;
+    created_at: string;
+    pagado_at: string | null;
+    voucher_url: string | null;
+    voucher_numero: string | null;
+    pagado_por: string | null;
+    pagado_por_nombre: string | null;
+  };
+  beneficiario: {
+    id: string;
+    nombre_completo: string | null;
+    username: string | null;
+    codigo_distribuidor: string | null;
+    cedula: string | null;
+    email: string;
+    paquete: PaqueteKey | null;
+    rol: RolUsuario;
+    estado: EstadoDistribuidor;
+  } | null;
+  origen: {
+    id: string;
+    nombre_completo: string | null;
+    username: string | null;
+    codigo_distribuidor: string | null;
+    cedula: string | null;
+    email: string;
+    paquete: PaqueteKey | null;
+    estado: EstadoDistribuidor;
+  } | null;
+  pedido: {
+    id: string;
+    numero_pedido: number | null;
+    total: number;
+    puntos_generados: number;
+    estado: EstadoPedido;
+    tipo_precio: TipoPrecio;
+    es_pedido_inicial: boolean;
+    pack_armado: boolean;
+    banco_destino: string | null;
+    voucher_numero: string | null;
+    voucher_url: string | null;
+    notas: string | null;
+    created_at: string;
+    items: Array<{
+      id: string;
+      producto_codigo: string;
+      producto_nombre: string;
+      cantidad: number;
+      precio_unitario: number;
+      subtotal: number;
+    }>;
+  } | null;
+  calculo: {
+    porcentaje: number | null;
+    base_total: number | null;
+    base_puntos: number | null;
+    tipo_compra: string;
+    formula: string;
+  };
+  ruta_red: Array<{
+    paso: number;
+    profile_id: string;
+    nombre: string;
+    codigo: string | null;
+    posicion: PosicionBinaria | null;
+    nivel_arbol: number;
+  }>;
+  activacion: {
+    activo_en_mes: boolean;
+    es_admin: boolean;
+    mes_ec: string;
+    es_mes_actual: boolean;
+    es_mes_cerrado: boolean;
+    max_pedido_mes: number;
+    faltante_para_100: number;
+    pedido_activador: {
+      id: string;
+      numero_pedido: number | null;
+      total: number;
+      created_at: string;
+      es_pedido_inicial: boolean;
+    } | null;
+  };
+  historial_cambios: Array<{
+    id: string;
+    accion: string;
+    actor_rol: string | null;
+    actor_nombre: string | null;
+    motivo: string | null;
+    antes: Record<string, unknown> | null;
+    despues: Record<string, unknown> | null;
+    created_at: string;
+  }>;
+}
+
+export interface PreviewMoveRedResponse {
+  ok: boolean;
+  error?: string;
+  target?: {
+    profile_id: string;
+    nombre: string;
+    codigo: string | null;
+    nivel_actual: number;
+    posicion_actual: PosicionBinaria | null;
+  };
+  padre_actual?: {
+    profile_id: string;
+    nombre: string;
+    codigo: string | null;
+    nivel: number;
+  } | null;
+  nuevo_padre?: {
+    profile_id: string;
+    nombre: string;
+    codigo: string | null;
+    nivel: number;
+  };
+  nueva_posicion?: PosicionBinaria | null;
+  nuevo_nivel?: number;
+  delta_nivel?: number;
+  subarbol_descendientes?: number;
+  subarbol_total_nodos?: number;
+  comisiones_pendientes_origen?: number;
+  comisiones_pendientes_benef?: number;
+  uplines_antes?: Array<{ salto: number; profile_id: string; nombre: string; codigo: string | null }>;
+  uplines_despues?: Array<{ salto: number; profile_id: string; nombre: string; codigo: string | null }>;
+  advertencias?: string[];
 }
 
 export interface VolumenBinario {

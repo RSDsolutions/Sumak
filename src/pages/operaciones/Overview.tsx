@@ -12,6 +12,7 @@ import { logger } from '../../lib/logger';
 import {
   pedidoBadgeClass, pedidoLabel,
 } from '../../lib/badges';
+import { getCurrentEcMonth, getEcMonthBoundsIso, formatEcMonthLabel } from '../../lib/ecuadorTime';
 
 interface PedidoRow {
   id: string;
@@ -27,8 +28,10 @@ interface PedidoRow {
 }
 
 interface ComisionAgg {
-  monto_pendiente: number;
-  count_pendiente: number;
+  monto_pendiente_red: number;
+  count_pendiente_red: number;
+  monto_pendiente_bonos: number;
+  count_pendiente_bonos: number;
   monto_pagado_mes: number;
   count_pagado_mes: number;
 }
@@ -44,11 +47,6 @@ interface Stats {
 }
 
 const ESTADOS_ACTIVOS = ['procesando', 'enviado', 'entregado'] as const;
-
-function startOfMonthISO(): string {
-  const n = new Date();
-  return new Date(n.getFullYear(), n.getMonth(), 1).toISOString();
-}
 
 function moneda(n: number): string {
   return `$${n.toFixed(2)}`;
@@ -109,27 +107,26 @@ export default function OperacionesOverview() {
   useEffect(() => {
     async function load() {
       try {
-        const startMonth = startOfMonthISO();
+        const { startIso, endIso } = getEcMonthBoundsIso(getCurrentEcMonth());
 
         const [
           pedidosRes,
-          comisionesPendRes,
+          kpisRes,
           comisionesPagMesRes,
         ] = await Promise.all([
           supabase
             .from('pedidos')
             .select('id, distribuidor_id, total, estado, voucher_url, voucher_numero, banco_destino, incidencia, created_at, distribuidor:profiles!distribuidor_id(nombre_completo, codigo_distribuidor)')
-            .gte('created_at', startMonth)
+            .gte('created_at', startIso)
+            .lt('created_at', endIso)
             .order('created_at', { ascending: false }),
-          supabase
-            .from('comisiones')
-            .select('id, monto, estado')
-            .eq('estado', 'pendiente'),
+          supabase.rpc('admin_kpis'),
           supabase
             .from('comisiones')
             .select('id, monto')
             .eq('estado', 'pagado')
-            .gte('pagado_at', startMonth),
+            .gte('pagado_at', startIso)
+            .lt('pagado_at', endIso),
         ]);
 
         const pedidos = (pedidosRes.data ?? []).map((p: Record<string, unknown>) => {
@@ -146,12 +143,14 @@ export default function OperacionesOverview() {
         const totalFacturadoMes = activos.reduce((s, p) => s + Number(p.total), 0);
         const incidenciasAbiertas = pedidos.filter((p) => !!p.incidencia);
 
-        const comisionesPend = (comisionesPendRes.data ?? []) as { monto: number }[];
+        const kpis = (kpisRes.data ?? {}) as Record<string, unknown>;
         const comisionesPagMes = (comisionesPagMesRes.data ?? []) as { monto: number }[];
 
         const comisionesAgg: ComisionAgg = {
-          monto_pendiente: comisionesPend.reduce((s, c) => s + Number(c.monto), 0),
-          count_pendiente: comisionesPend.length,
+          monto_pendiente_red: Number(kpis.comisiones_pendientes_red_dist_monto ?? 0),
+          count_pendiente_red: Number(kpis.comisiones_pendientes_red_dist_count ?? 0),
+          monto_pendiente_bonos: Number(kpis.comisiones_pendientes_afiliacion_monto ?? 0),
+          count_pendiente_bonos: Number(kpis.comisiones_pendientes_afiliacion_count ?? 0),
           monto_pagado_mes: comisionesPagMes.reduce((s, c) => s + Number(c.monto), 0),
           count_pagado_mes: comisionesPagMes.length,
         };
@@ -174,10 +173,7 @@ export default function OperacionesOverview() {
     load();
   }, []);
 
-  const nowMonth = useMemo(
-    () => new Date().toLocaleString('es-EC', { month: 'long', year: 'numeric' }),
-    [],
-  );
+  const nowMonth = useMemo(() => formatEcMonthLabel(getCurrentEcMonth()), []);
 
   if (loading) {
     return (
@@ -226,13 +222,13 @@ export default function OperacionesOverview() {
         />
         <KPI
           to="/operaciones/comisiones"
-          label="Comisiones por pagar"
-          value={moneda(stats.comisiones.monto_pendiente)}
-          sub={`${stats.comisiones.count_pendiente} ítem${stats.comisiones.count_pendiente !== 1 ? 's' : ''} pendientes`}
+          label="Comisiones y Bonos por pagar"
+          value={moneda(stats.comisiones.monto_pendiente_red + stats.comisiones.monto_pendiente_bonos)}
+          sub={`Red ${moneda(stats.comisiones.monto_pendiente_red)} (${stats.comisiones.count_pendiente_red}) · Bonos ${moneda(stats.comisiones.monto_pendiente_bonos)} (${stats.comisiones.count_pendiente_bonos})`}
           icon={<DollarSign size={20} />}
           iconBg="bg-[#D4AF37]/10"
           iconColor="text-[#D4AF37]"
-          urgent={stats.comisiones.count_pendiente > 0}
+          urgent={(stats.comisiones.count_pendiente_red + stats.comisiones.count_pendiente_bonos) > 0}
           delay={0.1}
         />
         <KPI

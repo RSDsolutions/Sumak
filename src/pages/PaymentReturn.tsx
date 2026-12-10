@@ -197,8 +197,13 @@ export default function PaymentReturn() {
           };
         });
 
+        // Sanitizar idempotencyKey: asegurar UUID válido (compatible con sesiones previas con prefijo 'sumak-')
+        const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        const strippedKey = (pending.idempotencyKey ?? '').replace(/^sumak-/i, '');
+        const safeIdempotencyKey = UUID_RE.test(strippedKey) ? strippedKey : crypto.randomUUID();
+
         const { data: rpcResult, error: rpcError } = await supabase.rpc('submit_pedido', {
-          p_idempotency_key: pending.idempotencyKey,
+          p_idempotency_key: safeIdempotencyKey,
           p_items: itemsPayload,
           p_voucher_url: null,
           p_voucher_numero: orderId || clientTxId || null,
