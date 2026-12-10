@@ -25,7 +25,7 @@ import {
 } from '../../lib/badges';
 import {
   formatEcDate, formatEcDateTime, formatEcMonthLabel,
-  getCurrentEcMonth, getEcMonthBoundsIso,
+  getCurrentEcMonth, getEcMonthBoundsIso, getEcMonthKey, isPastEcMonth,
 } from '../../lib/ecuadorTime';
 import { signVoucherPath } from '../../lib/vouchers';
 import Modal from '../../components/Modal';
@@ -1177,6 +1177,11 @@ export default function DistribuidorDetalle() {
                         <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold ${comisionBadgeClass(c.estado)}`}>
                           {comisionLabel(c.estado)}
                         </span>
+                        {c.estado === 'retenida' && (
+                          <p className={`text-[9px] font-semibold mt-0.5 ${isPastEcMonth(c.created_at) ? 'text-slate-500' : 'text-amber-700'}`}>
+                            Sin compra $100 en {formatEcMonthLabel(getEcMonthKey(c.created_at), true)}
+                          </p>
+                        )}
                       </td>
                       <td className="px-4 py-2.5 text-[#6B7280] whitespace-nowrap">{formatEcDateTime(c.created_at)}</td>
                       <td className="px-4 py-2.5 text-right">

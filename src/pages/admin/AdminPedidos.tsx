@@ -743,7 +743,24 @@ export default function AdminPedidos() {
       return;
     }
 
-    // pendiente <-> procesando o enviado -> procesando/pendiente (admin)
+    if (pedido.estado === 'enviado' && (newEstado === 'pendiente' || newEstado === 'procesando')) {
+      setStateMotivo('');
+      setPendingStateChange({
+        pedido,
+        targetEstado: newEstado,
+        requireMotivo: true,
+        title: `Retroceder pedido enviado ${notaLabel(pedido)}`,
+        subtitle: `Enviado → ${ESTADO_LABELS[newEstado]}`,
+        warning:
+          newEstado === 'pendiente'
+            ? 'Al pasar a Pendiente el pedido dejará de contar como activador mensual hasta que vuelva a confirmarse, y si era la única compra de $100+ del mes se re-retendrán comisiones impagas del comprador.'
+            : 'El pedido volverá a estado Procesado (el cambio quedará registrado en auditoría).',
+        tone: 'warn',
+      });
+      return;
+    }
+
+    // pendiente <-> procesando
     void executeEstadoChange(pedido.id, newEstado);
   }
 

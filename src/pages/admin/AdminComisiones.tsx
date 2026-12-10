@@ -27,6 +27,8 @@ import {
 import {
   extractAvailableEcMonths,
   formatEcDateTime,
+  formatEcMonthLabel,
+  getEcMonthKey,
   isCurrentEcMonth,
   isPastEcMonth,
 } from '../../lib/ecuadorTime';
@@ -311,18 +313,22 @@ export default function AdminComisiones({ scope = 'no-afiliacion' }: AdminComisi
   async function handleSyncRetenidas() {
     setSyncingRetenidas(true);
     try {
-      const { data, error } = await supabase.rpc('liberar_comisiones_retenidas');
+      const { data, error } = await supabase.rpc('sincronizar_comisiones_retenidas');
       if (error) throw error;
-      const liberadas = Number(data ?? 0);
+      const res = (data ?? {}) as { ok?: boolean; liberadas?: number; monto?: number };
+      const liberadas = Number(res.liberadas ?? 0);
+      const monto = Number(res.monto ?? 0);
       if (liberadas > 0) {
-        toast.success(`Se liberaron ${liberadas} comisión${liberadas !== 1 ? 'es' : ''} de distribuidores activos.`);
+        toast.success(
+          `Se liberaron ${liberadas} comisión${liberadas !== 1 ? 'es' : ''} ($${monto.toFixed(2)}) de distribuidores activos.`,
+        );
         await load();
       } else {
-        toast.info('Todas las comisiones de distribuidores activos ya están al día.');
+        toast.info('Verificado: todas las comisiones de distribuidores con recompra ($100+ en su mes EC) ya están liberadas.');
       }
     } catch (err) {
-      logger.error('liberar_comisiones_retenidas error', err);
-      toast.error('No se pudo sincronizar las comisiones retenidas.');
+      logger.error('sincronizar_comisiones_retenidas error', err);
+      toast.error(err instanceof Error ? err.message : 'No se pudo sincronizar las comisiones retenidas.');
     } finally {
       setSyncingRetenidas(false);
     }
@@ -901,7 +907,7 @@ export default function AdminComisiones({ scope = 'no-afiliacion' }: AdminComisi
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-[#C8D8CB] bg-[#F4F7F5]">
-                  {['Beneficiario', 'Origen y Procedencia', 'Conversión', 'Monto', 'Fecha (EC)', 'Estado', 'Cambiar estado / Acción'].map((h) => (
+                  {['Beneficiario (quien cobra)', 'Origen (quien compró)', 'Conversión', 'Monto', 'Fecha (EC)', 'Estado', 'Cambiar estado / Acción'].map((h) => (
                     <th key={h} className="px-4 py-3 text-left text-[#6B7280] text-[10px] font-bold uppercase tracking-wider whitespace-nowrap">
                       {h}
                     </th>
@@ -979,8 +985,13 @@ export default function AdminComisiones({ scope = 'no-afiliacion' }: AdminComisi
                           {comisionLabel(c.estado)}
                         </span>
                         {c.estado === 'retenida' && (
-                          <p className={`text-[9px] font-bold mt-0.5 ${retCerrada ? 'text-slate-500' : 'text-amber-700'}`}>
-                            {retCerrada ? 'Mes cerrado (vencida)' : 'Mes actual (activable)'}
+                          <p
+                            className={`text-[9px] font-bold mt-0.5 ${retCerrada ? 'text-slate-500' : 'text-amber-700'}`}
+                            title={`Retenida porque ${c.beneficiario_nombre || 'el beneficiario'} no registra compra de $100+ en ${formatEcMonthLabel(getEcMonthKey(c.created_at))}`}
+                          >
+                            {retCerrada
+                              ? `Sin compra en ${formatEcMonthLabel(getEcMonthKey(c.created_at), true)} (cerrado)`
+                              : `Sin compra en ${formatEcMonthLabel(getEcMonthKey(c.created_at), true)} (activable)`}
                           </p>
                         )}
                         {c.estado === 'pagado' && c.voucher_numero && (
