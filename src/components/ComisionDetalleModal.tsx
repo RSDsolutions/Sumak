@@ -279,6 +279,11 @@ export default function ComisionDetalleModal({ comisionId, onClose }: ComisionDe
                       <ShoppingBag size={14} className="text-[#1A4E26]" />
                       <p className="text-xs font-bold text-[#111111]">
                         Pedido Origen {pedidoNotaNum}
+                        {data.origen && (
+                          <span className="font-normal text-[#6B7280]">
+                            {' '}· Comprado por <strong className="text-[#111111]">{data.origen.nombre_completo || data.origen.username}</strong>
+                          </span>
+                        )}
                       </p>
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${pedidoBadgeClass(ped.estado)}`}>
                         {pedidoLabel(ped.estado)}
@@ -412,7 +417,7 @@ export default function ComisionDetalleModal({ comisionId, onClose }: ComisionDe
                       />
                       <div>
                         <p className="text-xs font-bold text-[#111111]">
-                          Activación Mensual · {formatEcMonthLabel(act.mes_ec)} (Hora Ecuador)
+                          Activación del beneficiario ({data.beneficiario?.nombre_completo || data.beneficiario?.username || '—'}) · {formatEcMonthLabel(act.mes_ec)} (Hora Ecuador)
                         </p>
                         {act.es_admin ? (
                           <p className="text-xs text-[#1A4E26] mt-0.5">
