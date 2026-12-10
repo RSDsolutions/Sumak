@@ -4,7 +4,7 @@ import { motion } from 'motion/react';
 import {
   ShoppingCart, DollarSign, Calendar, TrendingUp,
   AlertCircle, Clock, CheckCircle2, ArrowRight, Sparkles, Package, Truck, XCircle,
-  Star, Eye, ExternalLink, FileWarning,
+  Star, Eye, ExternalLink, FileWarning, UserPlus,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/auth';
@@ -367,7 +367,15 @@ export default function OperacionesOverview() {
       </div>
 
       {/* Atajos */}
-      <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <Link
+          to="/operaciones/solicitudes?nueva=1"
+          className="bg-white border border-[#C8D8CB] rounded-xl p-4 hover:border-[#1A4E26] transition-all group"
+        >
+          <UserPlus size={18} className="text-[#1A4E26] mb-2" aria-hidden="true" />
+          <p className="text-[#111111] text-sm font-bold">Solicitudes y Afiliación</p>
+          <p className="text-[10px] text-[#9CA3AF] mt-0.5">Afiliar directamente o aprobar solicitudes</p>
+        </Link>
         <Link
           to="/operaciones/pedidos"
           className="bg-white border border-[#C8D8CB] rounded-xl p-4 hover:border-[#1A4E26] transition-all group"
@@ -423,7 +431,8 @@ export default function OperacionesOverview() {
             <li>• <strong>Subí el voucher</strong> al marcar una comisión como pagada — queda visible para el distribuidor.</li>
             <li>• Al marcar un pedido <strong>Enviado</strong>, subí la guía y el N° de tracking.</li>
             <li>• El distribuidor confirma la recepción (estado pasa a <strong>Entregado</strong>) — desde ese momento el pedido es inmutable.</li>
-            <li>• Cancelar pedidos, suspender distribuidores y aprobar solicitudes son acciones del admin.</li>
+            <li>• Puedes revisar solicitudes y <strong>afiliar directamente</strong> nuevos distribuidores desde <strong>Solicitudes y Afiliación</strong>.</li>
+            <li>• Cancelar pedidos y suspender distribuidores siguen siendo acciones exclusivas del admin.</li>
           </ul>
           <p className="mt-3 inline-flex items-center gap-1.5 font-semibold text-sky-800">
             <ExternalLink size={11} aria-hidden="true" />

@@ -510,8 +510,12 @@ export default function SolicitudDetalle() {
 
           {afiliacion.notas_admin && (
             <div className="mt-4 pt-4 border-t border-[#C8D8CB]">
-              <p className="text-[#9CA3AF] text-xs font-semibold uppercase tracking-wider mb-1">Notas Admin</p>
-              <p className="text-red-600 text-sm">{afiliacion.notas_admin}</p>
+              <p className="text-[#9CA3AF] text-xs font-semibold uppercase tracking-wider mb-1">
+                {afiliacion.estado === 'rechazada' ? 'Motivo del rechazo' : 'Notas de Afiliación'}
+              </p>
+              <p className={`text-sm ${afiliacion.estado === 'rechazada' ? 'text-red-600' : 'text-[#1A4E26] font-medium'}`}>
+                {afiliacion.notas_admin}
+              </p>
             </div>
           )}
         </div>

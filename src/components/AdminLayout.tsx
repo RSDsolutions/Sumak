@@ -82,12 +82,12 @@ const PLATAFORMA_SECTIONS: NavSection[] = [
     title: 'Operación Comercial',
     items: [
       {
-        label: 'Solicitudes',
-        description: 'Aprobar o revisar nuevas afiliaciones',
+        label: 'Solicitudes y Afiliación',
+        description: 'Revisar solicitudes y afiliar nuevos distribuidores',
         to: '/admin/solicitudes',
         icon: <FileCheck size={18} />,
         badgeKey: 'solicitudes',
-        keywords: ['afiliaciones', 'registros', 'pendientes', 'aprobar'],
+        keywords: ['afiliaciones', 'afiliar', 'registros', 'pendientes', 'aprobar', 'nuevo distribuidor'],
       },
       {
         label: 'Pedidos y Envíos',
@@ -289,7 +289,7 @@ function resolvePageHeader(pathname: string): {
     return { workspace: 'academia', title: 'Constructor de Programa', subtitle: 'Roadmap de cursos y requisitos del diploma' };
   }
   if (pathname.startsWith('/admin/solicitudes/')) {
-    return { workspace: 'plataforma', title: 'Detalle de Solicitud', subtitle: 'Revisión de comprobante y aprobación de afiliación' };
+    return { workspace: 'plataforma', title: 'Detalle de Solicitud y Afiliación', subtitle: 'Revisión de comprobante y aprobación de afiliación' };
   }
   if (pathname.startsWith('/admin/distribuidores/')) {
     return { workspace: 'plataforma', title: 'Ficha de Distribuidor', subtitle: 'Perfil comercial, pedidos y red del socio' };

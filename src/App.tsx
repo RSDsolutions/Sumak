@@ -867,6 +867,26 @@ export default function App() {
             }
           />
           <Route
+            path="/operaciones/solicitudes"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'operaciones']}>
+                <OperacionesLayout>
+                  <Solicitudes />
+                </OperacionesLayout>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/operaciones/solicitudes/:id"
+            element={
+              <ProtectedRoute allowedRoles={['admin', 'operaciones']}>
+                <OperacionesLayout>
+                  <SolicitudDetalle />
+                </OperacionesLayout>
+              </ProtectedRoute>
+            }
+          />
+          <Route
             path="/operaciones/comisiones"
             element={
               <ProtectedRoute allowedRoles={['admin', 'operaciones']}>

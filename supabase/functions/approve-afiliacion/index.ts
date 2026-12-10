@@ -97,8 +97,12 @@ Deno.serve(async (req: Request) => {
     .select("rol, estado")
     .eq("id", callerId)
     .maybeSingle();
-  if (!callerProfile || callerProfile.rol !== "admin" || callerProfile.estado !== "activo") {
-    return jsonResponse({ error: "Solo admin puede aprobar afiliaciones" }, 403);
+  if (
+    !callerProfile ||
+    callerProfile.estado !== "activo" ||
+    (callerProfile.rol !== "admin" && callerProfile.rol !== "operaciones")
+  ) {
+    return jsonResponse({ error: "Solo admin u operaciones pueden aprobar afiliaciones" }, 403);
   }
 
   // 2) Parsear body
@@ -161,6 +165,23 @@ Deno.serve(async (req: Request) => {
         `${existingByEmail.codigo_distribuidor} - ${existingByEmail.nombre_completo} ` +
         `(cedula ${existingByEmail.cedula}).`,
     }, 409);
+  }
+
+  // Pre-check username
+  if (afiliacion.username) {
+    const cleanU = String(afiliacion.username).trim().toLowerCase();
+    const { data: existingByUser } = await supabaseAdmin
+      .from("profiles")
+      .select("id, codigo_distribuidor, nombre_completo")
+      .ilike("username", cleanU)
+      .maybeSingle();
+    if (existingByUser) {
+      return jsonResponse({
+        error:
+          `El nombre de usuario @${cleanU} ya esta en uso por ` +
+          `${existingByUser.codigo_distribuidor} - ${existingByUser.nombre_completo}.`,
+      }, 409);
+    }
   }
 
   // 4) Crear auth.user

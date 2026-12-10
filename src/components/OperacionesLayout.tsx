@@ -3,6 +3,7 @@ import { NavLink, useNavigate, useLocation, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   LayoutDashboard,
+  FileCheck,
   DollarSign,
   ShoppingCart,
   UserPlus,
@@ -42,7 +43,7 @@ interface NavItem {
   description: string;
   to: string;
   icon: React.ReactNode;
-  badgeKey?: 'pedidos' | 'cobrosAcademia' | 'inscripcionesAcademia';
+  badgeKey?: 'solicitudes' | 'pedidos' | 'cobrosAcademia' | 'inscripcionesAcademia';
   keywords?: string[];
   end?: boolean;
 }
@@ -53,6 +54,7 @@ interface NavSection {
 }
 
 interface PendingBadges {
+  solicitudes: number;
   pedidos: number;
   cobrosAcademia: number;
   inscripcionesAcademia: number;
@@ -75,6 +77,14 @@ const OP_PLATAFORMA_SECTIONS: NavSection[] = [
   {
     title: 'Operación Comercial',
     items: [
+      {
+        label: 'Solicitudes y Afiliación',
+        description: 'Revisar solicitudes y afiliar nuevos distribuidores',
+        to: '/operaciones/solicitudes',
+        icon: <FileCheck size={18} />,
+        badgeKey: 'solicitudes',
+        keywords: ['afiliaciones', 'afiliar', 'solicitudes', 'registro', 'nuevo distribuidor'],
+      },
       {
         label: 'Pedidos y Envíos',
         description: 'Procesar despachos, guías y comprobantes',
@@ -234,6 +244,9 @@ function resolveOpPageHeader(pathname: string): {
   if (pathname.startsWith('/operaciones/academia/programas/') && pathname.includes('/builder')) {
     return { workspace: 'academia', title: 'Constructor de Programa', subtitle: 'Roadmap de cursos y requisitos del diploma' };
   }
+  if (pathname.startsWith('/operaciones/solicitudes/')) {
+    return { workspace: 'plataforma', title: 'Detalle de Solicitud y Afiliación', subtitle: 'Revisión de comprobante y aprobación de afiliación' };
+  }
   if (pathname.startsWith('/operaciones/distribuidores/')) {
     return { workspace: 'plataforma', title: 'Ficha de Distribuidor', subtitle: 'Consulta de perfil comercial y pedidos' };
   }
@@ -279,6 +292,7 @@ export default function OperacionesLayout({ children }: { children: React.ReactN
   const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceKey>(routeWorkspace);
 
   const [badges, setBadges] = useState<PendingBadges>({
+    solicitudes: 0,
     pedidos: 0,
     cobrosAcademia: 0,
     inscripcionesAcademia: 0,
@@ -315,7 +329,8 @@ export default function OperacionesLayout({ children }: { children: React.ReactN
     let mounted = true;
     async function fetchBadges() {
       try {
-        const [pedRes, recPayRes, enrollPayRes] = await Promise.all([
+        const [solRes, pedRes, recPayRes, enrollPayRes] = await Promise.all([
+          supabase.from('afiliaciones').select('id', { count: 'exact', head: true }).eq('estado', 'pendiente'),
           supabase.from('pedidos').select('id', { count: 'exact', head: true }).eq('estado', 'procesando'),
           supabase
             .from('academy_recipe_purchases')
@@ -330,6 +345,7 @@ export default function OperacionesLayout({ children }: { children: React.ReactN
         const recCount = recPayRes.count ?? 0;
         const enrCount = enrollPayRes.count ?? 0;
         setBadges({
+          solicitudes: solRes.count ?? 0,
           pedidos: pedRes.count ?? 0,
           cobrosAcademia: recCount + enrCount,
           inscripcionesAcademia: enrCount,
@@ -483,7 +499,7 @@ export default function OperacionesLayout({ children }: { children: React.ReactN
               }`}
             >
               <Building2 size={18} />
-              {badges.pedidos > 0 && (
+              {(badges.pedidos + badges.solicitudes) > 0 && (
                 <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-400" />
               )}
             </button>
@@ -516,9 +532,9 @@ export default function OperacionesLayout({ children }: { children: React.ReactN
             >
               <Building2 size={14} className={activeWorkspace === 'plataforma' ? 'text-sky-300' : ''} />
               <span>Plataforma</span>
-              {badges.pedidos > 0 && (
+              {(badges.pedidos + badges.solicitudes) > 0 && (
                 <span className="ml-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-[#071D0F] text-[10px] font-black inline-flex items-center justify-center">
-                  {badges.pedidos}
+                  {(badges.pedidos + badges.solicitudes) > 99 ? '99+' : (badges.pedidos + badges.solicitudes)}
                 </span>
               )}
             </button>

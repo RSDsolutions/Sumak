@@ -29,6 +29,7 @@ export const supabase = createClient(url, anonKey);
 export async function callEdgeFunction<TResp = unknown>(
   name:
     | 'approve-afiliacion'
+    | 'direct-afiliacion'
     | 'sign-voucher-url'
     | 'admin-staff-update'
     | 'admin-user-manage'

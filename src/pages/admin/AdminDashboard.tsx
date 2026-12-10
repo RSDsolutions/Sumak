@@ -746,8 +746,8 @@ export default function AdminDashboard() {
                 ? [
                     {
                       to: '/admin/solicitudes',
-                      title: 'Aprobar Solicitudes',
-                      desc: 'Revisar vouchers de afiliación',
+                      title: 'Solicitudes y Afiliación',
+                      desc: 'Revisar solicitudes o afiliar directo',
                       icon: <FileCheck size={17} className="text-amber-600" />,
                       bg: 'bg-amber-50',
                     },
